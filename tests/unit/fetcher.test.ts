@@ -11,6 +11,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
   fetchWithRedirects,
   fetchTextFollowingRedirects,
+  fetchTextResult,
 } from "../../server/utils/fetcher";
 import { validateUrl } from "../../server/utils/proxy";
 
@@ -333,6 +334,99 @@ describe("fetchTextFollowingRedirects", () => {
         ADDRESSES,
         OPTS,
       ),
+    ).toBeNull();
+  });
+});
+
+describe("fetchTextResult (sitemaps)", () => {
+  const OPTS = { timeoutMs: 5000, maxBytes: 1000, allowXml: true };
+
+  it("accepts application/xml only when allowXml is set", async () => {
+    const xml = "<urlset><url><loc>https://example.com/</loc></url></urlset>";
+    requestMock.mockResolvedValueOnce({
+      statusCode: 200,
+      headers: { "content-type": "application/xml; charset=utf-8" },
+      body: makeBody([xml]).body,
+    });
+    expect(
+      await fetchTextResult("https://example.com/sitemap.xml", ADDRESSES, OPTS),
+    ).toEqual({ status: "ok", text: xml, finalUrl: "https://example.com/sitemap.xml" });
+
+    requestMock.mockResolvedValueOnce({
+      statusCode: 200,
+      headers: { "content-type": "application/xml" },
+      body: makeBody([xml]).body,
+    });
+    expect(
+      await fetchTextResult("https://example.com/sitemap.xml", ADDRESSES, {
+        timeoutMs: 5000,
+        maxBytes: 1000,
+      }),
+    ).toEqual({ status: "missing" });
+  });
+
+  it("still refuses non-text, non-XML types with allowXml", async () => {
+    const { body, state } = makeBody(["\x1f\x8b"]);
+    requestMock.mockResolvedValueOnce({
+      statusCode: 200,
+      headers: { "content-type": "application/gzip" },
+      body,
+    });
+    expect(
+      await fetchTextResult("https://example.com/sitemap.xml", ADDRESSES, OPTS),
+    ).toEqual({ status: "missing" });
+    expect(state.read).toBe(false);
+  });
+
+  it("distinguishes a file that is too large from one that is missing", async () => {
+    requestMock.mockResolvedValueOnce({
+      statusCode: 200,
+      headers: { "content-type": "text/xml", "content-length": "5000000" },
+      body: makeBody(["x"]).body,
+    });
+    expect(
+      await fetchTextResult("https://example.com/sitemap.xml", ADDRESSES, OPTS),
+    ).toEqual({ status: "too-large" });
+
+    // No Content-Length: the limit is enforced while streaming.
+    requestMock.mockResolvedValueOnce({
+      statusCode: 200,
+      headers: { "content-type": "text/xml" },
+      body: makeBody(["a".repeat(600), "b".repeat(600)]).body,
+    });
+    expect(
+      await fetchTextResult("https://example.com/sitemap.xml", ADDRESSES, OPTS),
+    ).toEqual({ status: "too-large" });
+
+    requestMock.mockResolvedValueOnce({
+      statusCode: 404,
+      headers: {},
+      body: makeBody([]).body,
+    });
+    expect(
+      await fetchTextResult("https://example.com/sitemap.xml", ADDRESSES, OPTS),
+    ).toEqual({ status: "missing" });
+  });
+});
+
+describe("fetchWithRedirects — X-Robots-Tag", () => {
+  it("returns the header of the final response, and null when absent", async () => {
+    requestMock.mockResolvedValueOnce({
+      statusCode: 200,
+      headers: { "content-type": "text/html", "x-robots-tag": "noindex, nofollow" },
+      body: makeBody(["<html></html>"]).body,
+    });
+    expect(
+      (await fetchWithRedirects("https://example.com/", ADDRESSES)).xRobotsTag,
+    ).toBe("noindex, nofollow");
+
+    requestMock.mockResolvedValueOnce({
+      statusCode: 200,
+      headers: { "content-type": "text/html" },
+      body: makeBody(["<html></html>"]).body,
+    });
+    expect(
+      (await fetchWithRedirects("https://example.com/", ADDRESSES)).xRobotsTag,
     ).toBeNull();
   });
 });

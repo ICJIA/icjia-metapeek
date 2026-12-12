@@ -25,7 +25,7 @@ finding, why it mattered in this codebase, and what was done about it — in
 
 - `pnpm audit --prod --audit-level high` → **exits clean**
 - 2 advisories have no upstream patch (`image-size` CVE-2025-71329/71330) and are listed explicitly in `pnpm.auditConfig.ignoreCves`; 5 moderate advisories remain with no in-range fix. None is reachable with attacker input — see SECURITY-AUDIT.md O-9
-- **345** unit, security, and integration tests pass (plus 8 Playwright e2e)
+- **395** unit, security, and integration tests pass (plus 11 Playwright e2e)
 - Production build succeeds with the Nitro netlify preset, prerender included
 - Re-checked automatically: `.github/workflows/audit.yml`, weekly and on every dependency change
 
@@ -46,6 +46,66 @@ A full axe-core (WCAG 2.1 AA) accessibility audit was performed on 2026-03-26 us
 | ARIA landmarks | PASS | Live regions properly nested in landmarks |
 
 **Tests:** 5 Playwright tests (3 axe-core scans + 2 keyboard navigation) — all passing with 0 violations.
+
+---
+
+## [0.20.0] - 2026-12-12
+
+SEO features: an indexability verdict and six new or deepened checks. All of
+it is advisory — nothing here changes the A–F score.
+
+### Added
+
+- **Indexability verdict.** One answer (*Indexable* / *Indexable, with a
+  caveat* / *Not indexable*) and the reason, from the five signals that each
+  decide it: HTTP status, robots meta, the `X-Robots-Tag` header, robots.txt
+  and the canonical link. Calls out a `noindex` that robots.txt hides from
+  crawlers. Shown at the top of SEO Insights; returned by `/api/analyze` as
+  `indexability`.
+- **robots.txt path rules** (`shared/robots-txt.ts`): RFC 9309 group
+  selection and longest-match precedence with `*` and `$`, so the verdict
+  knows whether *this page's path* is disallowed — not only whether the whole
+  site is.
+- **Pixel-width truncation.** Title and description are measured the way
+  Google cuts them — by rendered width (Arial metrics), not characters — and
+  the Google preview card now truncates the same way.
+- **Redirect check.** Chains of two or more hops and temporary (302/307)
+  redirects are flagged, with each hop listed.
+- **JavaScript dependence.** After "Render with JavaScript", the rendered
+  tags are compared with the server's HTML; tags that exist only after
+  rendering are listed, since social scrapers and most AI crawlers never see
+  them.
+- **Structured data validation.** JSON-LD items are checked for the
+  properties search engines require and recommend, for 28 schema.org types,
+  plus malformed breadcrumbs, FAQ entries and dates.
+- **Sitemap check.** `/api/ai-check` now looks for the site's sitemap
+  (declared in robots.txt, else `/sitemap.xml`) and reports whether it
+  exists, how many URLs it lists and whether the analyzed page is among them.
+  Only a summary is returned, never the file. Same-site only, 2 MB cap,
+  per-hop SSRF validation; sitemap indexes are recognised but not followed.
+- **Hreflang validation**: invalid codes (`en-UK`), relative URLs,
+  duplicates and a missing self-reference, in addition to `x-default`.
+- API: `/api/analyze` returns `xRobotsTag`, `indexability` and
+  `seoInsights`; `/api/fetch` returns `xRobotsTag`; `/api/ai-check` returns
+  `sitemap`.
+
+### Changed
+
+- The Playwright suite honours `PLAYWRIGHT_BASE_URL`, so it can target this
+  app's server when another project already holds port 3000.
+- Tests: 345 → 395 unit/security/integration; 8 → 11 Playwright e2e.
+
+### Known limitations
+
+- Pixel widths are estimates; Google's cut-off also depends on device, bolded
+  query terms and its own title rewriting.
+- `/api/analyze` makes a single request, so its verdict does not include
+  robots.txt; the web UI does.
+- Structured-data validation covers required/recommended properties for the
+  listed types. It is not a substitute for Google's Rich Results Test.
+- The SEO Insights panel's light-mode scan is clean, but the rest of the page
+  has light-mode colour-contrast failures that predate this release (the
+  existing suite scans the default dark mode only).
 
 ---
 

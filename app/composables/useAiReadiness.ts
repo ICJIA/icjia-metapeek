@@ -16,13 +16,23 @@ export type { AiReadinessResult, AiReadinessCheck } from "#shared/types";
  * @returns Object with assess functions and reactive state
  */
 export function useAiReadiness() {
+  let runId = 0;
   const aiResult = ref<AiReadinessResult | null>(null);
   const aiLoading = ref(false);
+  /**
+   * robots.txt and the sitemap summary from the last /api/ai-check, for the
+   * SEO checks that need them. Null until a URL-mode check has answered.
+   */
+  const siteFiles = shallowRef<{
+    robotsTxt: string | null;
+    sitemap: AiCheckResponse["sitemap"];
+  } | null>(null);
 
   /**
    * Runs AI readiness assessment for paste HTML mode (no server fetch needed).
    */
   const assessFromHtml = (tags: MetaTags) => {
+    siteFiles.value = null;
     aiResult.value = assessAiReadiness(tags, { pasteMode: true });
   };
 
@@ -32,28 +42,38 @@ export function useAiReadiness() {
    */
   const assessFromUrl = async (tags: MetaTags, url: string) => {
     aiLoading.value = true;
+    siteFiles.value = null;
+    const run = ++runId;
 
     try {
       const response = await $fetch<AiCheckResponse>("/api/ai-check", {
         params: { url },
       });
+      if (run !== runId) return; // superseded by a newer analysis or a reset
+      siteFiles.value = {
+        robotsTxt: response.robotsTxt,
+        sitemap: response.sitemap ?? null,
+      };
 
       aiResult.value = assessAiReadiness(tags, {
         robotsTxt: response.robotsTxt,
         llmsTxt: response.llmsTxt,
       });
     } catch {
+      if (run !== runId) return;
       // If the ai-check endpoint fails, still run HTML-only checks
       aiResult.value = assessAiReadiness(tags, {
         robotsTxt: null,
         llmsTxt: null,
       });
     } finally {
-      aiLoading.value = false;
+      if (run === runId) aiLoading.value = false;
     }
   };
 
   const reset = () => {
+    runId++;
+    siteFiles.value = null;
     aiResult.value = null;
     aiLoading.value = false;
   };
@@ -61,6 +81,7 @@ export function useAiReadiness() {
   return {
     aiResult: readonly(aiResult),
     aiLoading: readonly(aiLoading),
+    siteFiles,
     assessFromHtml,
     assessFromUrl,
     reset,

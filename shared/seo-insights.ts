@@ -5,7 +5,17 @@
  * @module shared/seo-insights
  */
 
-import type { MetaTags, SeoInsightCheck, SeoInsightsResult } from "./types";
+import type {
+  MetaTags,
+  SeoInsightCheck,
+  SeoInsightsResult,
+  SitemapCheckResult,
+} from "./types";
+import { assessIndexability } from "./indexability";
+import { validateStructuredData } from "./structured-data";
+import { fitToSerp, SERP_TITLE, SERP_DESCRIPTION } from "./serp-width";
+import { comparableUrl } from "./sitemap";
+import type { RenderDifference } from "./render-diff";
 
 /** Known valid Open Graph types per the OGP spec. */
 const VALID_OG_TYPES = new Set([
@@ -27,9 +37,23 @@ const VALID_OG_TYPES = new Set([
   "restaurant.restaurant",
 ]);
 
-interface SeoInsightsOptions {
+export interface SeoInsightsOptions {
   /** True when analyzing from URL fetch mode (H1 detection is limited to head snippet). */
   urlMode?: boolean;
+  /** The URL the page was finally served from. */
+  pageUrl?: string;
+  /** The target's HTTP status. */
+  statusCode?: number;
+  /** Redirect hops followed to reach the page. */
+  redirectChain?: ReadonlyArray<{ status: number; from: string; to: string }>;
+  /** X-Robots-Tag response header; null = not sent; undefined = not checked. */
+  xRobotsTag?: string | null;
+  /** robots.txt contents; null = none; undefined = not (yet) checked. */
+  robotsTxt?: string | null;
+  /** Sitemap lookup result; undefined = not (yet) checked. */
+  sitemap?: SitemapCheckResult | null;
+  /** Differences between raw and JavaScript-rendered tags, when both were fetched. */
+  renderDiff?: readonly RenderDifference[];
 }
 
 // ---------------------------------------------------------------------------
@@ -217,31 +241,73 @@ function checkDuplicateMeta(tags: MetaTags): SeoInsightCheck {
   };
 }
 
-function checkHreflang(tags: MetaTags): SeoInsightCheck {
+const HREFLANG_CODE = /^(x-default|[a-z]{2,3}(-[a-z]{4})?(-([a-z]{2}|\d{3}))?)$/i;
+
+function checkHreflang(tags: MetaTags, opts: SeoInsightsOptions): SeoInsightCheck {
   const links = tags.seoInsights.hreflangLinks;
-  if (links.length > 0) {
-    const hasXDefault = links.some((l) => l.lang === "x-default");
-    const detail = links
-      .map((l) => `<link rel="alternate" hreflang="${l.lang}" href="${l.href}">`)
-      .join("\n");
+  if (links.length === 0) {
     return {
       id: "hreflang",
       label: "Hreflang (Internationalization)",
-      status: "pass",
-      message: `${links.length} hreflang link${links.length > 1 ? "s" : ""} found${hasXDefault ? " (includes x-default)" : ""}.`,
-      detail,
-      suggestion: hasXDefault
-        ? undefined
-        : 'Consider adding an x-default hreflang for users whose language doesn\'t match any declared variant.',
+      status: "info",
+      message: "No hreflang tags found.",
+      suggestion:
+        "If your site serves content in multiple languages or regions, add hreflang tags to help search engines serve the correct version to users.",
     };
   }
+
+  const problems: string[] = [];
+  const seen = new Set<string>();
+  let selfReferenced = false;
+  const self = opts.pageUrl ? comparableUrl(opts.pageUrl) : null;
+
+  for (const link of links) {
+    const code = link.lang.trim();
+    const lower = code.toLowerCase();
+    if (!HREFLANG_CODE.test(code)) {
+      problems.push(`"${code}" is not a valid language code (use ISO 639-1, optionally with an ISO 3166-1 region: "en", "es-MX").`);
+    } else if (lower.endsWith("-uk")) {
+      problems.push(`"${code}": the region code for the United Kingdom is GB ("en-GB"); "uk" is the language code for Ukrainian, not a region.`);
+    }
+    if (seen.has(lower)) problems.push(`"${code}" is declared more than once.`);
+    seen.add(lower);
+    if (!/^https?:\/\//i.test(link.href.trim())) {
+      problems.push(`"${code}" has a relative URL (${link.href}); hreflang URLs must be absolute.`);
+    }
+    if (self && comparableUrl(link.href) === self) selfReferenced = true;
+  }
+
+  if (self && !selfReferenced) {
+    problems.push("None of the hreflang links points back to this page. Each page must list itself, or the whole set is ignored.");
+  }
+
+  const hasXDefault = seen.has("x-default");
+  const detail = links
+    .map((l) => `<link rel="alternate" hreflang="${l.lang}" href="${l.href}">`)
+    .join("\n");
+  const count = `${links.length} hreflang link${links.length > 1 ? "s" : ""}`;
+
+  if (problems.length) {
+    return {
+      id: "hreflang",
+      label: "Hreflang (Internationalization)",
+      status: "warn",
+      message: `${count} found, with ${problems.length} problem${problems.length > 1 ? "s" : ""}: ${problems.join(" ")}`,
+      detail,
+      suggestion:
+        "Hreflang only works when every version lists every other version and itself, with valid codes and absolute URLs.",
+    };
+  }
+
   return {
     id: "hreflang",
     label: "Hreflang (Internationalization)",
-    status: "info",
-    message: "No hreflang tags found.",
-    suggestion:
-      "If your site serves content in multiple languages or regions, add hreflang tags to help search engines serve the correct version to users.",
+    status: "pass",
+    message: `${count} found${hasXDefault ? " (includes x-default)" : ""}${self ? ", including a self-reference" : ""}.`,
+    detail,
+    suggestion: hasXDefault
+      ? undefined
+      : "Consider adding an x-default hreflang for users whose language doesn't match any declared variant.",
   };
 }
 
@@ -374,6 +440,259 @@ function checkDetectedAnalytics(tags: MetaTags): SeoInsightCheck {
   };
 }
 
+function checkSerpTitle(tags: MetaTags): SeoInsightCheck {
+  const label = "Search result title width";
+  if (!tags.title) {
+    return { id: "serp-title", label, status: "na", message: "No <title> to measure." };
+  }
+  const fit = fitToSerp(tags.title, SERP_TITLE);
+  if (!fit.truncated) {
+    return {
+      id: "serp-title",
+      label,
+      status: "pass",
+      message: `About ${fit.widthPx}px of the ~${fit.maxWidthPx}px Google shows — the whole title fits.`,
+    };
+  }
+  return {
+    id: "serp-title",
+    label,
+    status: "warn",
+    message: `About ${fit.widthPx}px wide; Google cuts titles near ${fit.maxWidthPx}px, so this one is likely to be truncated.`,
+    detail: fit.displayed,
+    suggestion:
+      "Google measures pixels, not characters — wide letters (W, M, capitals) use the space up faster. Put the words that matter first.",
+  };
+}
+
+function checkSerpDescription(tags: MetaTags): SeoInsightCheck {
+  const label = "Search result description width";
+  if (!tags.description) {
+    return { id: "serp-description", label, status: "na", message: "No meta description to measure." };
+  }
+  const fit = fitToSerp(tags.description, SERP_DESCRIPTION);
+  if (!fit.truncated) {
+    return {
+      id: "serp-description",
+      label,
+      status: "pass",
+      message: `About ${fit.widthPx}px of the ~${fit.maxWidthPx}px Google shows on desktop — it fits.`,
+    };
+  }
+  return {
+    id: "serp-description",
+    label,
+    status: "warn",
+    message: `About ${fit.widthPx}px wide; desktop snippets are cut near ${fit.maxWidthPx}px, so the end is likely to be dropped.`,
+    detail: fit.displayed,
+    suggestion: "Lead with the sentence you most want read; anything past the cut is only seen on the page itself.",
+  };
+}
+
+function checkRedirects(opts: SeoInsightsOptions): SeoInsightCheck | null {
+  const chain = opts.redirectChain;
+  if (!chain) return null;
+  const label = "Redirects";
+  if (chain.length === 0) {
+    return { id: "redirects", label, status: "pass", message: "The URL answers directly, with no redirect." };
+  }
+  const detail = chain.map((hop) => `${hop.status}  ${hop.from}\n  →  ${hop.to}`).join("\n");
+  const temporary = chain.filter((hop) => hop.status === 302 || hop.status === 303 || hop.status === 307);
+  const hops = `${chain.length} redirect${chain.length > 1 ? "s" : ""}`;
+
+  if (chain.length >= 2) {
+    return {
+      id: "redirects",
+      label,
+      status: "warn",
+      message: `${hops} before the page loads. Each hop adds delay, and crawlers give up on long chains.`,
+      detail,
+      suggestion: "Point the first URL straight at the final one, and link to the final URL in your own pages and sitemap.",
+    };
+  }
+  if (temporary.length) {
+    return {
+      id: "redirects",
+      label,
+      status: "warn",
+      message: `1 redirect, and it is temporary (${temporary[0]!.status}). Search engines keep the old URL indexed for a temporary redirect.`,
+      detail,
+      suggestion: "If the move is permanent, use a 301 or 308 so ranking signals transfer to the new URL.",
+    };
+  }
+  return {
+    id: "redirects",
+    label,
+    status: "info",
+    message: "1 permanent redirect. Fine — but link to the final URL directly where you can.",
+    detail,
+  };
+}
+
+function checkStructuredDataQuality(tags: MetaTags): SeoInsightCheck {
+  const label = "Structured data validity";
+  const findings = validateStructuredData(tags.structuredData);
+  if (findings.length === 0) {
+    return {
+      id: "structured-data",
+      label,
+      status: "info",
+      message: "No JSON-LD structured data found.",
+      suggestion:
+        "Structured data lets search engines show rich results (breadcrumbs, article dates, organization details) and helps AI systems identify what the page is.",
+    };
+  }
+
+  const lines: string[] = [];
+  let missingRequired = 0;
+  let structural = 0;
+  for (const finding of findings) {
+    if (!finding.known) {
+      lines.push(`${finding.type}: present (not a type MetaPeek validates)`);
+      continue;
+    }
+    missingRequired += finding.missingRequired.length;
+    structural += finding.problems.length;
+    const parts: string[] = [];
+    if (finding.missingRequired.length) parts.push(`missing required: ${finding.missingRequired.join(", ")}`);
+    if (finding.problems.length) parts.push(finding.problems.join("; "));
+    if (finding.missingRecommended.length) parts.push(`missing recommended: ${finding.missingRecommended.join(", ")}`);
+    lines.push(`${finding.type}: ${parts.length ? parts.join(" · ") : "all required and recommended properties present"}`);
+  }
+
+  const types = [...new Set(findings.map((f) => f.type))].join(", ");
+  if (missingRequired || structural) {
+    const total = missingRequired + structural;
+    return {
+      id: "structured-data",
+      label,
+      status: "warn",
+      message: `${findings.length} item${findings.length > 1 ? "s" : ""} (${types}) with ${total} problem${total > 1 ? "s" : ""} that can make search engines ignore the markup.`,
+      detail: lines.join("\n"),
+      suggestion: "Add the missing required properties. Confirm with Google's Rich Results Test before relying on it.",
+    };
+  }
+  return {
+    id: "structured-data",
+    label,
+    status: "pass",
+    message: `${findings.length} item${findings.length > 1 ? "s" : ""} (${types}) — every required property is present.`,
+    detail: lines.join("\n"),
+  };
+}
+
+function checkSitemap(opts: SeoInsightsOptions): SeoInsightCheck | null {
+  if (!opts.urlMode) return null;
+  const label = "XML sitemap";
+  const sitemap = opts.sitemap;
+  if (sitemap === undefined) {
+    return { id: "sitemap", label, status: "na", message: "Checking the site's sitemap…" };
+  }
+  if (sitemap === null) {
+    return { id: "sitemap", label, status: "na", message: "The sitemap could not be checked." };
+  }
+  const where = sitemap.declaredInRobots ? "(declared in robots.txt)" : "(at /sitemap.xml, not declared in robots.txt)";
+
+  if (sitemap.status === "not-checked") {
+    return {
+      id: "sitemap",
+      label,
+      status: "info",
+      message: `A sitemap exists ${where} at ${sitemap.url} but was not read: ${sitemap.reason ?? "unsupported"}.`,
+    };
+  }
+  if (sitemap.status === "too-large") {
+    return {
+      id: "sitemap",
+      label,
+      status: "info",
+      message: `A sitemap exists ${where} at ${sitemap.url} but is too large for MetaPeek to read.`,
+    };
+  }
+  if (sitemap.status === "missing") {
+    return {
+      id: "sitemap",
+      label,
+      status: "warn",
+      message: sitemap.declaredInRobots
+        ? `robots.txt declares a sitemap at ${sitemap.url}, but it could not be read as XML.`
+        : "No sitemap found: none is declared in robots.txt and /sitemap.xml does not exist.",
+      suggestion:
+        "Publish an XML sitemap and declare it in robots.txt with a \"Sitemap:\" line so crawlers can discover every page.",
+    };
+  }
+
+  const entries = `${sitemap.entryCount ?? 0} ${sitemap.kind === "index" ? "child sitemap" : "URL"}${sitemap.entryCount === 1 ? "" : "s"}`;
+  const undeclared = sitemap.declaredInRobots
+    ? undefined
+    : "Add a \"Sitemap:\" line to robots.txt so every crawler finds it, not only those that guess /sitemap.xml.";
+
+  if (sitemap.kind === "index") {
+    return {
+      id: "sitemap",
+      label,
+      status: "pass",
+      message: `Sitemap index found ${where}, listing ${entries}. Child sitemaps are not followed, so this page was not looked up.`,
+      detail: sitemap.url,
+      suggestion: undeclared,
+    };
+  }
+  if (sitemap.containsPage === false) {
+    return {
+      id: "sitemap",
+      label,
+      status: "warn",
+      message: `Sitemap found ${where} with ${entries}, but this page is not in it.`,
+      detail: sitemap.url,
+      suggestion:
+        "Pages missing from the sitemap are discovered only through links. Add this URL — exactly as it is served — if it should be indexed.",
+    };
+  }
+  return {
+    id: "sitemap",
+    label,
+    status: "pass",
+    message: `Sitemap found ${where} with ${entries}${sitemap.containsPage ? ", including this page" : ""}.`,
+    detail: sitemap.url,
+    suggestion: undeclared,
+  };
+}
+
+function checkRenderDiff(opts: SeoInsightsOptions): SeoInsightCheck | null {
+  const diff = opts.renderDiff;
+  if (!diff) return null;
+  const label = "JavaScript dependence";
+  if (diff.length === 0) {
+    return {
+      id: "render-diff",
+      label,
+      status: "pass",
+      message: "The tags in the server's HTML match the tags after JavaScript runs.",
+    };
+  }
+  const added = diff.filter((d) => d.change === "added");
+  const detail = diff
+    .map((d) =>
+      d.change === "added"
+        ? `+ ${d.field}: ${d.rendered}   (only after JavaScript)`
+        : d.change === "removed"
+          ? `- ${d.field}: ${d.raw}   (removed by JavaScript)`
+          : `~ ${d.field}\n    HTML: ${d.raw}\n    JS:   ${d.rendered}`,
+    )
+    .join("\n");
+  return {
+    id: "render-diff",
+    label,
+    status: "warn",
+    message: added.length
+      ? `${added.length} tag${added.length > 1 ? "s" : ""} exist only after JavaScript runs (${added.map((d) => d.field).join(", ")}). Facebook, LinkedIn, Slack and most AI crawlers do not run JavaScript and will not see them.`
+      : `${diff.length} tag${diff.length > 1 ? "s" : ""} differ between the server's HTML and the rendered page. Crawlers that do not run JavaScript see the HTML version.`,
+    detail,
+    suggestion:
+      "Put these tags in the HTML the server sends — server-side rendering, static generation or prerendering.",
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
@@ -389,7 +708,14 @@ export function assessSeoInsights(
   tags: MetaTags,
   options: SeoInsightsOptions = {},
 ): SeoInsightsResult {
+  const optional = (check: SeoInsightCheck | null) => (check ? [check] : []);
   const checks: SeoInsightCheck[] = [
+    checkSerpTitle(tags),
+    checkSerpDescription(tags),
+    ...optional(checkRedirects(options)),
+    ...optional(checkRenderDiff(options)),
+    checkStructuredDataQuality(tags),
+    ...optional(checkSitemap(options)),
     checkCharset(tags),
     checkFavicon(tags),
     checkViewport(tags),
@@ -397,7 +723,7 @@ export function assessSeoInsights(
     checkOgImageAlt(tags),
     checkTwitterImageAlt(tags),
     checkDuplicateMeta(tags),
-    checkHreflang(tags),
+    checkHreflang(tags, options),
     checkMultipleH1(tags, options),
     checkResourceHints(tags),
     checkDetectedTech(tags),
@@ -409,5 +735,13 @@ export function assessSeoInsights(
     summary[c.status]++;
   }
 
-  return { checks, summary };
+  const indexability = assessIndexability({
+    tags,
+    pageUrl: options.pageUrl,
+    statusCode: options.statusCode,
+    xRobotsTag: options.xRobotsTag,
+    robotsTxt: options.robotsTxt,
+  });
+
+  return { checks, summary, indexability };
 }

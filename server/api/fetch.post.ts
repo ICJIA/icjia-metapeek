@@ -165,6 +165,7 @@ export default defineEventHandler(async (event) => {
       finalUrl: result.finalUrl,
       redirectChain: result.redirectChain,
       statusCode: result.statusCode,
+      xRobotsTag: result.xRobotsTag,
       contentType: result.contentType,
       head,
       bodySnippet,

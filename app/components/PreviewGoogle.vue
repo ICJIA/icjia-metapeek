@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { fitToSerp, SERP_TITLE, SERP_DESCRIPTION } from '#shared/serp-width'
+
 interface Props {
   title?: string
   description?: string
@@ -9,12 +11,13 @@ const props = defineProps<Props>()
 
 const truncatedTitle = computed(() => {
   if (!props.title) return 'Untitled Page'
-  return props.title.length > 60 ? props.title.substring(0, 60) + '...' : props.title
+  // Google cuts by rendered pixel width, not by character count.
+  return fitToSerp(props.title, SERP_TITLE).displayed
 })
 
 const truncatedDescription = computed(() => {
   if (!props.description) return 'No description provided'
-  return props.description.length > 160 ? props.description.substring(0, 160) + '...' : props.description
+  return fitToSerp(props.description, SERP_DESCRIPTION).displayed
 })
 
 const displayUrl = computed(() => {

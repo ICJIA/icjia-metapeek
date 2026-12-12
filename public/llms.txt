@@ -11,7 +11,8 @@ MetaPeek is a free, open-source tool by the Illinois Criminal Justice Informatio
 - Detects missing, duplicate, or misconfigured Open Graph, Twitter Card, and standard meta tags
 - Validates OG image dimensions against platform-specific requirements
 - Assesses AI readiness: structured data, authorship, canonical URLs, robots.txt, llms.txt
-- Provides 10 advisory SEO insight checks: charset, favicon, viewport, og:type, image alt text, hreflang, H1 tags, resource hints
+- Gives an indexability verdict (HTTP status, robots meta, X-Robots-Tag, robots.txt, canonical) with the reason for it
+- Provides advisory SEO insight checks: pixel-width title/description truncation, redirect chains, JavaScript-only tags, structured-data validity, sitemap coverage, hreflang validity, charset, favicon, viewport, og:type, image alt text, H1 tags, resource hints
 - Generates copy-paste HTML fixes and exports reports as JSON, Markdown, or HTML
 
 ## Modes

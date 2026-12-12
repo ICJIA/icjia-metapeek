@@ -7,7 +7,7 @@
 **Live app:** [https://metapeek.icjia.app](https://metapeek.icjia.app)
 
 [![Netlify Status](https://api.netlify.com/api/v1/badges/e2999615-35c5-44fa-8486-fc7c555c9916/deploy-status)](https://app.netlify.com/projects/clinquant-lily-1beabe/deploys)
-[![Tests](https://img.shields.io/badge/tests-345%20passing-brightgreen)](https://github.com/ICJIA/icjia-metapeek)
+[![Tests](https://img.shields.io/badge/tests-395%20passing-brightgreen)](https://github.com/ICJIA/icjia-metapeek)
 [![Nuxt](https://img.shields.io/badge/Nuxt-4.7.1-00DC82?style=flat&logo=nuxt.js)](https://nuxt.com/)
 [![Nuxt UI](https://img.shields.io/badge/Nuxt%20UI-4.13.2-00DC82?style=flat&logo=nuxt.js)](https://ui.nuxt.com/)
 [![Vue](https://img.shields.io/badge/Vue-3.5.47-4FC08D?style=flat&logo=vue.js)](https://vuejs.org/)
@@ -206,10 +206,28 @@ Studies show that posts with proper Open Graph images get **2-3x more engagement
 
 ### SEO Insights — Advisory Developer Checks ✅
 
-10 non-scoring checks that surface useful SEO signals for developers:
+An **indexability verdict** and up to 18 non-scoring checks that surface useful SEO signals for developers.
+
+**Indexability verdict.** One answer — *Indexable*, *Indexable with a caveat*, or *Not indexable* — with the reason for it. It combines the five signals that can each keep a page out of search results on their own:
+
+| Signal | Blocks indexing when… | Available in |
+|--------|----------------------|--------------|
+| **HTTP status** | The page answers 4xx or 5xx | URL mode |
+| **Robots meta tag** | `<meta name="robots">` contains `noindex` or `none` | Both modes |
+| **X-Robots-Tag header** | The server sends `noindex`/`none` for all crawlers or for Googlebot | URL mode |
+| **robots.txt** | A rule disallows Googlebot from the page's path (RFC 9309 matching: longest rule wins, `*` and `$` supported) | URL mode |
+| **Canonical** | *Caveat, not a block:* it points to a different URL, which will be indexed instead | Both modes (compared with the page in URL mode) |
+
+It also catches the classic conflict: a `noindex` on a page that robots.txt blocks is never seen by the crawler.
 
 | Check | What It Detects |
 |-------|----------------|
+| **Search result title width** | Titles Google will cut. Measured in pixels (Arial metrics, ~580px), as Google does — not by character count. Shows the text as it would be truncated |
+| **Search result description width** | Descriptions that overflow the ~920px desktop snippet |
+| **Redirects** *(URL mode)* | Redirect chains (2+ hops) and temporary (302/307) redirects, with every hop listed |
+| **JavaScript dependence** *(after "Render with JavaScript")* | Tags that exist only after JavaScript runs — invisible to social scrapers and most AI crawlers — by comparing the server's HTML with the rendered page |
+| **Structured data validity** | JSON-LD items missing the properties search engines require or recommend, for 28 schema.org types (Article, Organization, BreadcrumbList, FAQPage, Event, Dataset, JobPosting, …), plus malformed breadcrumbs, FAQ entries and dates |
+| **XML sitemap** *(URL mode)* | Whether a sitemap exists (declared in robots.txt, or at `/sitemap.xml`), how many URLs it lists, and whether **this page** is in it |
 | **Character Encoding** | Missing or non-UTF-8 `<meta charset>` declaration |
 | **Favicon** | Missing `<link rel="icon">` tag |
 | **Viewport Meta** | Missing viewport tag (critical for mobile-first indexing) |
@@ -217,7 +235,7 @@ Studies show that posts with proper Open Graph images get **2-3x more engagement
 | **OG Image Alt Text** | `og:image` present without `og:image:alt` |
 | **Twitter Image Alt Text** | `twitter:image` present without `twitter:image:alt` |
 | **Duplicate Meta Tags** | Multiple `<title>`, `<meta description>`, or `<link canonical>` tags |
-| **Hreflang (i18n)** | Presence and listing of `<link rel="alternate" hreflang="...">` tags |
+| **Hreflang (i18n)** | Invalid language/region codes (`en-UK`), relative URLs, duplicates, a missing self-reference, and a missing `x-default` |
 | **H1 Heading Tags** | Missing, single (correct), or multiple H1 elements |
 | **Resource Hints** | `<link rel="preconnect">` and `<link rel="dns-prefetch">` for performance |
 
@@ -366,9 +384,26 @@ curl -s "https://metapeek.icjia.app/api/analyze?url=https://r3.illinois.gov" \
     "grade": "B",
     "totalIssues": 2,
     "categories": { }
+  },
+  "xRobotsTag": null,
+  "indexability": {
+    "verdict": "indexable",
+    "summary": "Indexable — nothing blocks search engines from crawling or indexing this page.",
+    "signals": [
+      { "id": "status", "status": "ok", "label": "HTTP status", "message": "The page answers 200." },
+      { "id": "robots-txt", "status": "unknown", "label": "robots.txt", "message": "Not checked." }
+    ]
+  },
+  "seoInsights": {
+    "checks": [
+      { "id": "serp-title", "label": "Search result title width", "status": "pass", "message": "..." }
+    ],
+    "summary": { "pass": 10, "info": 5, "warn": 0, "na": 1 }
   }
 }
 ```
+
+`indexability.verdict` is `indexable`, `at-risk` (a canonical points elsewhere) or `blocked`. `/api/analyze` makes one request to the target, so the robots.txt signal is `unknown` here and there is no sitemap check; `GET /api/ai-check?url=…` returns `robotsTxt`, `llmsTxt` and a `sitemap` summary (`status`, `kind`, `entryCount`, `containsPage`). The web UI combines the two. `indexability` and `seoInsights` are advisory and never change `score`.
 
 `statusCode` is the **target's** HTTP status. A page that answers 403, 404 or 5xx is still parsed and scored — that is what a crawler would see — so check `statusCode` before trusting a score: a 403 usually means a bot challenge, not the real page.
 
@@ -664,6 +699,12 @@ icjia-metapeek/
 │   ├── score.ts             # Quality scoring (pure function)
 │   ├── ai-readiness.ts      # AI readiness checks (pure function)
 │   ├── seo-insights.ts      # SEO insights advisory checks (pure function)
+│   ├── indexability.ts      # Indexability verdict from status, robots, canonical
+│   ├── robots-txt.ts        # RFC 9309 rule matching; Sitemap: extraction
+│   ├── structured-data.ts   # JSON-LD required/recommended property validation
+│   ├── serp-width.ts        # Pixel-width estimate for search-result truncation
+│   ├── sitemap.ts           # XML sitemap summary (linear scan)
+│   ├── render-diff.ts       # Raw HTML vs JavaScript-rendered tag comparison
 │   ├── rate-limit-core.mjs  # Tiered limiter: buckets, stores, orchestration
 │   ├── ssrf-core.mjs        # Private/reserved address classifier (both fetchers)
 │   ├── html-extract.mjs     # Linear-time <head> / body-snippet extraction
@@ -730,7 +771,7 @@ icjia-metapeek/
 │   ├── security-testing-guide.md
 │   ├── logging-and-monitoring.md
 │   └── initial-package-json.md
-├── tests/                   # Test suites (345 passing)
+├── tests/                   # Test suites (395 passing)
 │   ├── unit/                # Vitest unit tests
 │   │   ├── useMetaParser.test.ts
 │   │   ├── useDiagnostics.test.ts
@@ -844,7 +885,7 @@ The app will be available at `http://localhost:3000`
 
 6. **AI Readiness** — Checks whether your page is prepared for AI systems (ChatGPT, Claude, Perplexity, etc.) to understand and cite your content. When fully AI-ready (100%), the copy block is hidden.
 
-7. **SEO Insights** — 10 advisory, non-scoring checks covering character encoding, favicon, viewport, og:type, image alt text, duplicate tags, hreflang, H1 structure, and resource hints. These don't affect your score but surface best practices developers should know about.
+7. **SEO Insights** — an indexability verdict (status, robots meta, X-Robots-Tag, robots.txt, canonical) plus advisory, non-scoring checks: pixel-width truncation of the title and description, redirect chains, tags that only exist after JavaScript runs, structured-data validity, sitemap coverage, hreflang validity, character encoding, favicon, viewport, og:type, image alt text, duplicate tags, H1 structure, and resource hints. These don't affect your score but surface best practices developers should know about.
 
 8. **Export Results** — Download JSON, Markdown, or HTML report. Expand "Raw HTML debug" to see the actual parsed `<head>` (useful when results seem wrong).
 
@@ -896,7 +937,7 @@ pnpm audit             # Production CVE audit (high+critical only)
 
  Running `pnpm test:all` produces verbose output showing each test:
 
-**Unit, Security & Integration Tests (345 tests)** — Vitest with verbose reporter
+**Unit, Security & Integration Tests (395 tests)** — Vitest with verbose reporter
 
 ```
 ✓ tagDefaults > generateDefaultTags > title generation > uses og:title when available
@@ -993,14 +1034,14 @@ All three phases are complete. For ongoing development:
 
 ### Testing Requirements
 
-- **Unit, security & integration tests:** 345 tests covering the isomorphic core (`shared/`), composables, utilities, report builders, the server proxy, and rate limiting
+- **Unit, security & integration tests:** 395 tests covering the isomorphic core (`shared/`), composables, utilities, report builders, the server proxy, and rate limiting
 - **E2E accessibility:** 5 Playwright tests with axe-core (zero WCAG 2.1 AA violations)
 - **Lighthouse:** Accessibility score must be 100; Performance score must be ≥ 98 on mobile
 - **Manual testing:** Keyboard-only navigation must work
 - **Screen reader:** Test with NVDA or VoiceOver
 - **Linting:** Zero ESLint errors or warnings
 
-Run `pnpm test:all` to execute the complete test suite (345 unit/security/integration + 8 e2e = 353 tests).
+Run `pnpm test:all` to execute the complete test suite (395 unit/security/integration + 11 e2e = 406 tests).
 
 ### Accessibility Standards
 

@@ -17,6 +17,8 @@ export interface ProxyResponse {
   finalUrl: string;
   redirectChain: Array<{ status: number; from: string; to: string }>;
   statusCode: number;
+  /** X-Robots-Tag header of the final response; null when not sent. */
+  xRobotsTag?: string | null;
   contentType: string;
   head: string;
   bodySnippet: string;

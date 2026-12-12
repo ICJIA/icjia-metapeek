@@ -4,6 +4,11 @@ import { defineConfig, devices } from '@playwright/test'
  * Playwright configuration for MetaPeek e2e and accessibility tests.
  * @see https://playwright.dev/docs/test-configuration
  */
+// Port 3000 is often taken by another project's dev server, and
+// reuseExistingServer would then test that app instead. Point the suite at a
+// specific server with PLAYWRIGHT_BASE_URL=http://localhost:3001.
+const BASE_URL = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:3000'
+
 export default defineConfig({
   testDir: './tests/e2e',
   
@@ -25,7 +30,7 @@ export default defineConfig({
   /* Shared settings for all the projects below */
   use: {
     /* Base URL to use in actions like `await page.goto('/')` */
-    baseURL: 'http://localhost:3000',
+    baseURL: BASE_URL,
 
     /* Collect trace when retrying the failed test */
     trace: 'on-first-retry',
@@ -42,7 +47,7 @@ export default defineConfig({
   /* Run your local dev server before starting the tests */
   webServer: {
     command: 'npm run dev',
-    url: 'http://localhost:3000',
+    url: BASE_URL,
     reuseExistingServer: !process.env.CI,
     timeout: 120 * 1000, // 2 minutes for Nuxt dev server startup
   },

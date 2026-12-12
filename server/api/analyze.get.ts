@@ -29,6 +29,7 @@ import { safeEqual } from "../utils/auth";
 import { parseMetaTags } from "../../shared/parser";
 import { generateDiagnostics } from "../../shared/diagnostics";
 import { computeScore } from "../../shared/score";
+import { assessSeoInsights } from "../../shared/seo-insights";
 import type { ImageAnalysisResult } from "../../shared/types";
 import metapeekConfig from "../../metapeek.config";
 
@@ -148,6 +149,19 @@ export default defineEventHandler(async (event) => {
 
     // Compute quality score
     const score = computeScore(diagnostics);
+    const seo = assessSeoInsights(meta, {
+      urlMode: true,
+      pageUrl: result.finalUrl,
+      statusCode: result.statusCode,
+      redirectChain: result.redirectChain,
+      xRobotsTag: result.xRobotsTag,
+      // sitemap: null → the check reports "could not be checked" rather than
+      // a perpetual "checking…"; it is dropped from the response below.
+      sitemap: null,
+    });
+    seo.checks = seo.checks.filter((c) => c.id !== "sitemap");
+    seo.summary = { pass: 0, info: 0, warn: 0, na: 0 };
+    for (const c of seo.checks) seo.summary[c.status]++;
 
     // Log success
     logSuccess({
@@ -188,11 +202,16 @@ export default defineEventHandler(async (event) => {
       // to tell an error page or bot challenge from the real page.
       statusCode: result.statusCode,
       redirectChain: result.redirectChain,
+      xRobotsTag: result.xRobotsTag,
       analyzedAt: new Date().toISOString(),
       timing: result.timing,
       meta,
       diagnostics,
       score,
+      // Advisory, non-scoring. robots.txt and the sitemap are site-level and
+      // need further requests — /api/ai-check reports those.
+      indexability: seo.indexability,
+      seoInsights: { checks: seo.checks, summary: seo.summary },
     };
   } catch (error: unknown) {
     const err = error instanceof Error ? error : new Error(String(error));

@@ -11,7 +11,10 @@
 
 import { defineEventHandler, getQuery, getHeader, createError } from "h3";
 import { validateUrl } from "../utils/proxy";
-import { fetchTextFollowingRedirects } from "../utils/fetcher";
+import { fetchTextFollowingRedirects, fetchTextResult } from "../utils/fetcher";
+import { extractSitemaps } from "#shared/robots-txt";
+import { summarizeSitemap } from "#shared/sitemap";
+import type { SitemapCheckResult } from "#shared/types";
 import { safeEqual } from "../utils/auth";
 import metapeekConfig from "../../metapeek.config";
 
@@ -72,6 +75,8 @@ export default defineEventHandler(async (event) => {
 
   // Fetch robots.txt and llms.txt in parallel, soft-fail on errors
   const MAX_TEXT_SIZE = 102_400; // 100KB
+  const TOTAL_BUDGET_MS = 8000;
+  const startedAt = Date.now();
 
   const fetchText = async (targetUrl: string): Promise<string | null> => {
     // Follows redirects (apex → www, http → https) with per-hop SSRF
@@ -97,10 +102,68 @@ export default defineEventHandler(async (event) => {
     fetchText(`${origin}/llms.txt`),
   ]);
 
+  // Sitemap: the one robots.txt declares, else the conventional location.
+  // Only a summary leaves this function — never the file's contents.
+  const MAX_SITEMAP_SIZE = 2_097_152; // 2MB
+  const siteOf = (u: string) =>
+    new URL(u).hostname.toLowerCase().replace(/^www\./, "");
+
+  const checkSitemap = async (): Promise<SitemapCheckResult | null> => {
+    try {
+      const declared = robotsTxt ? extractSitemaps(robotsTxt) : [];
+      const sameSite = declared.find((s) => siteOf(s) === siteOf(origin));
+      const declaredInRobots = declared.length > 0;
+      const sitemapUrl = sameSite ?? declared[0] ?? `${origin}/sitemap.xml`;
+
+      if (declaredInRobots && !sameSite) {
+        return { url: sitemapUrl, declaredInRobots, status: "not-checked", reason: "it is hosted on another site" };
+      }
+      if (/\.gz($|\?)/i.test(sitemapUrl)) {
+        return { url: sitemapUrl, declaredInRobots, status: "not-checked", reason: "it is gzip-compressed" };
+      }
+
+      // A declared sitemap may sit on a sibling host (www vs apex): it gets
+      // its own SSRF validation and its own pinned addresses.
+      // Anything but the page's own origin — another host, port or scheme —
+      // is validated afresh, so an http:// or odd-port declaration is held
+      // to the same rules as a URL the user typed.
+      let addresses = validation.resolvedAddresses!;
+      if (new URL(sitemapUrl).origin !== origin) {
+        const check = await validateUrl(sitemapUrl);
+        if (!check.ok) return { url: sitemapUrl, declaredInRobots, status: "missing" };
+        addresses = check.resolvedAddresses!;
+      }
+
+      // The whole endpoint stays inside one budget: robots.txt and llms.txt
+      // may already have used up to 5 s of it.
+      const remaining = TOTAL_BUDGET_MS - (Date.now() - startedAt);
+      if (remaining < 1000) return null;
+      const result = await fetchTextResult(sitemapUrl, addresses, {
+        timeoutMs: Math.min(remaining, 4000),
+        maxBytes: MAX_SITEMAP_SIZE,
+        allowXml: true,
+      });
+      if (result.status !== "ok") {
+        return { url: sitemapUrl, declaredInRobots, status: result.status };
+      }
+      const summary = summarizeSitemap(result.text, url);
+      if (summary.kind === "unknown") {
+        // An SPA's index.html served for /sitemap.xml, or some other non-sitemap.
+        return { url: sitemapUrl, declaredInRobots, status: "missing" };
+      }
+      return { url: sitemapUrl, declaredInRobots, status: "found", ...summary };
+    } catch {
+      return null;
+    }
+  };
+
+  const sitemap = await checkSitemap();
+
   return {
     ok: true,
     robotsTxt,
     llmsTxt,
+    sitemap,
   };
 });
 

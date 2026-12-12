@@ -24,6 +24,8 @@ export interface FetchResult {
   statusCode: number;
   contentType: string;
   redirectChain: Array<{ status: number; from: string; to: string }>;
+  /** X-Robots-Tag response header of the final response; null when not sent. */
+  xRobotsTag: string | null;
   timing: number;
 }
 
@@ -362,6 +364,7 @@ export async function fetchWithRedirects(
       statusCode,
       contentType,
       redirectChain,
+      xRobotsTag: (currentResponse.headers.get("x-robots-tag") || "").slice(0, 500) || null,
       timing: Date.now() - startTime,
     };
   } catch (error: unknown) {
@@ -540,8 +543,34 @@ export async function probeImageUrl(imageUrl: string): Promise<ImageProbeResult>
 export async function fetchTextFollowingRedirects(
   url: string,
   resolvedAddresses: ResolvedAddresses,
-  options: { timeoutMs: number; maxBytes: number; maxRedirects?: number },
+  options: TextFetchOptions,
 ): Promise<string | null> {
+  const result = await fetchTextResult(url, resolvedAddresses, options);
+  return result.status === "ok" ? result.text : null;
+}
+
+export interface TextFetchOptions {
+  timeoutMs: number;
+  maxBytes: number;
+  maxRedirects?: number;
+  /** Also accept XML content types (sitemaps). Default: text/* only. */
+  allowXml?: boolean;
+}
+
+export type TextFetchResult =
+  | { status: "ok"; text: string; finalUrl: string }
+  | { status: "too-large" }
+  | { status: "missing" };
+
+/**
+ * As fetchTextFollowingRedirects, but says why nothing came back: the file
+ * is absent/unreadable, or it exists and exceeds `maxBytes`.
+ */
+export async function fetchTextResult(
+  url: string,
+  resolvedAddresses: ResolvedAddresses,
+  options: TextFetchOptions,
+): Promise<TextFetchResult> {
   const maxRedirects = options.maxRedirects ?? 3;
   const deadline = AbortSignal.timeout(options.timeoutMs);
   const siteOf = (u: string) =>
@@ -562,7 +591,12 @@ export async function fetchTextFollowingRedirects(
           const type = (headers.get("content-type") || "").toLowerCase();
           // Absent is tolerated (misconfigured servers); anything declared
           // must be text. Throwing skips the body download entirely.
-          if (type && !type.startsWith("text/")) {
+          const isXml =
+            options.allowXml &&
+            (type.startsWith("application/xml") ||
+              type.startsWith("application/rss+xml") ||
+              type.startsWith("application/atom+xml"));
+          if (type && !type.startsWith("text/") && !isXml) {
             throw new Error(`not a text file: ${type}`);
           }
           return "read";
@@ -571,21 +605,24 @@ export async function fetchTextFollowingRedirects(
 
       if (response.status >= 300 && response.status < 400) {
         const location = response.headers.get("location");
-        if (!location) return null;
+        if (!location) return { status: "missing" };
         const nextUrl = new URL(location, currentUrl).href;
-        if (siteOf(nextUrl) !== site) return null; // off-site redirect
+        if (siteOf(nextUrl) !== site) return { status: "missing" }; // off-site redirect
         const validation = await validateUrl(nextUrl);
-        if (!validation.ok) return null;
+        if (!validation.ok) return { status: "missing" };
         currentUrl = nextUrl;
         addresses = validation.resolvedAddresses!;
         continue;
       }
 
-      if (response.status < 200 || response.status >= 300) return null;
-      return response.data;
+      if (response.status < 200 || response.status >= 300) return { status: "missing" };
+      return { status: "ok", text: response.data, finalUrl: currentUrl };
     }
-    return null; // redirect limit exhausted
-  } catch {
-    return null;
+    return { status: "missing" }; // redirect limit exhausted
+  } catch (err) {
+    if ((err as { code?: string })?.code === "ERR_RESPONSE_TOO_LARGE") {
+      return { status: "too-large" };
+    }
+    return { status: "missing" };
   }
 }

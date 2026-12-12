@@ -221,6 +221,25 @@ export interface SeoInsightCheck {
 export interface SeoInsightsResult {
   checks: readonly SeoInsightCheck[];
   summary: { pass: number; info: number; warn: number; na: number };
+  /** Can search engines index the page, and what stops them if not. */
+  indexability?: import("./indexability").IndexabilityResult;
+}
+
+/**
+ * Result of looking for the site's XML sitemap (from /api/ai-check).
+ */
+export interface SitemapCheckResult {
+  /** The sitemap URL that was looked up. */
+  url: string;
+  /** True when robots.txt declared it; false when /sitemap.xml was guessed. */
+  declaredInRobots: boolean;
+  status: "found" | "missing" | "too-large" | "not-checked";
+  /** Why a declared sitemap was not read (compressed, on another site). */
+  reason?: string;
+  kind?: "urlset" | "index" | "unknown";
+  entryCount?: number;
+  /** Whether the analyzed page is listed; null when it could not be determined. */
+  containsPage?: boolean | null;
 }
 
 /**
@@ -230,4 +249,5 @@ export interface AiCheckResponse {
   ok: boolean;
   robotsTxt: string | null;
   llmsTxt: string | null;
+  sitemap?: SitemapCheckResult | null;
 }

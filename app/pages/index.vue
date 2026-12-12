@@ -10,6 +10,8 @@ import type { MetaTags, Diagnostics } from "~/types/meta";
 
 import type { ImageAnalysisResult } from "~/composables/useDiagnostics";
 import { normalizeUrlInput } from "~/utils/urlInput";
+import { diffRenderedTags } from "#shared/render-diff";
+import type { SeoPageContext } from "~/composables/useSeoInsights";
 import {
   extractHeadSection,
   buildExportData,
@@ -72,8 +74,24 @@ const { generateDiagnostics } = useDiagnostics();
 const { computeScore } = useMetaScore();
 const { fetchUrl } = useFetchProxy();
 const fetchStatus = useFetchStatus();
-const { aiResult, aiLoading, assessFromHtml, assessFromUrl, reset: resetAi } = useAiReadiness();
-const { seoInsightsResult, assessFromHtml: assessSeoFromHtml, assessFromUrl: assessSeoFromUrl, reset: resetSeo } = useSeoInsights();
+const { aiResult, aiLoading, siteFiles, assessFromHtml, assessFromUrl, reset: resetAi } = useAiReadiness();
+const { seoInsightsResult, assessFromHtml: assessSeoFromHtml, assessFromUrl: assessSeoFromUrl, setSiteContext: setSeoSiteContext, reset: resetSeo } = useSeoInsights();
+
+// robots.txt and the sitemap arrive from /api/ai-check after the page itself;
+// the SEO checks that depend on them fill in when they do.
+watch(siteFiles, (files) => {
+  if (files) setSeoSiteContext({ robotsTxt: files.robotsTxt, sitemap: files.sitemap });
+});
+
+/**
+ * The last plain (no-JavaScript) fetch, kept so that a later "Render with
+ * JavaScript" of the same URL can show what only exists after rendering.
+ */
+const rawFetch = shallowRef<{
+  inputUrl: string;
+  tags: MetaTags;
+  context: SeoPageContext;
+} | null>(null);
 
 // Fix orphaned ARIA live regions by moving them into a landmark
 onMounted(() => {
@@ -339,7 +357,14 @@ const handleFetchUrl = async () => {
     // Trigger AI readiness check (non-blocking). robots.txt and llms.txt
     // belong to the origin the page finally lives on, not the one typed.
     assessFromUrl(tags, response.finalUrl || inputUrl.value);
-    assessSeoFromUrl(tags);
+    const seoContext: SeoPageContext = {
+      pageUrl: response.finalUrl || inputUrl.value,
+      statusCode: response.statusCode,
+      redirectChain: response.redirectChain,
+      xRobotsTag: response.xRobotsTag ?? null,
+    };
+    rawFetch.value = { inputUrl: inputUrl.value, tags, context: seoContext };
+    assessSeoFromUrl(tags, seoContext);
 
     // SPA detection heuristic: suggest JS rendering when the page appears to be
     // a client-side rendered app with incomplete meta tags.
@@ -420,7 +445,15 @@ const handleFetchSpa = async () => {
 
     // Trigger AI readiness check (non-blocking)
     assessFromUrl(tags, response.finalUrl || inputUrl.value);
-    assessSeoFromUrl(tags);
+    // Status, redirects and headers come from the plain fetch of the same
+    // URL (the renderer does not report them); the comparison shows which
+    // tags a crawler without JavaScript would miss.
+    const plain = rawFetch.value?.inputUrl === inputUrl.value ? rawFetch.value : null;
+    assessSeoFromUrl(tags, {
+      ...(plain?.context ?? {}),
+      pageUrl: response.finalUrl || inputUrl.value,
+      renderDiff: plain ? diffRenderedTags(plain.tags, tags) : undefined,
+    });
 
     fetchStatus.setComplete(response.timing);
 
