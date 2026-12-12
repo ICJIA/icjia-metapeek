@@ -49,6 +49,23 @@ A full axe-core (WCAG 2.1 AA) accessibility audit was performed on 2026-03-26 us
 
 ---
 
+## [0.20.1] - 2026-12-12
+
+### Changed
+
+- **Dependencies:** `@nuxtjs/seo` 3.4 → 6.2, `@vueuse/core` and `@vueuse/nuxt` 14 → 15, `@nuxt/test-utils` 3 → 4, `typescript` 5.9 → 6.0. TypeScript 7 is held back until `typescript-eslint` supports it.
+- `@nuxtjs/seo` 6 bundles AI Ready and Skew Protection; both are disabled in `nuxt.config.ts`, so `public/llms.txt` stays hand-written.
+- `.nvmrc` 22.20 → 22.22 (`@nuxtjs/seo` 6 needs Node 22.22.3 or later).
+- Removed the `nuxt-og-image` override; the module is now on 7.x (still disabled).
+
+### Page output
+
+- The home page gains `og:site_name` and `og:url`.
+- The schema.org graph script, previously emitted empty, now carries `WebSite` and `WebPage`.
+- `/sitemap.xml` no longer references an XSL stylesheet.
+
+---
+
 ## [0.20.0] - 2026-12-12
 
 SEO features: an indexability verdict and six new or deepened checks. All of

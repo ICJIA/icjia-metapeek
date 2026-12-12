@@ -230,10 +230,13 @@ const supabaseSummary = computed(() => {
     <p class="text-xs text-gray-500 dark:text-gray-400">
       Request and failure logs keep {{ status.retentionDays.requestLog }} days of
       history; raw IP addresses are never stored.
+      <!-- /api/status is a Nitro server route; the link checker only knows page routes. -->
+      <!-- eslint-disable link-checker/valid-route -->
       <a
         href="/api/status"
         class="underline transition-colors hover:text-gray-900 dark:hover:text-gray-100"
       >View raw JSON</a>
+      <!-- eslint-enable link-checker/valid-route -->
     </p>
   </div>
 </template>

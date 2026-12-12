@@ -76,6 +76,13 @@ export default defineNuxtConfig({
     enabled: false,
   },
 
+  // @nuxtjs/seo 6 bundles two more modules. Neither is wanted here:
+  // AI Ready would generate /llms.txt and Markdown routes over the hand-written
+  // public/llms.txt, and Skew Protection adds version-polling requests and
+  // server routes to an app that has no long-lived sessions to protect.
+  aiReady: false,
+  skewProtection: false,
+
   // Nuxt SEO / Site Config — shared across sitemap, robots, schema.org
   site: {
     url: "https://metapeek.icjia.app",
