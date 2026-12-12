@@ -20,17 +20,25 @@ export const RATE_LIMIT = {
   // lenient "trusted" tier. Everything else is "default" (strict).
   trustedSuffixes: ["illinois.gov", "icjia.app"],
   tiers: {
-    trusted: { perMinute: 30, perDay: 500 },
+    trusted: { perMinute: 30, perDay: 250 },
     default: { perMinute: 5, perDay: 50 },
   },
   // Chromium renders are ~100× the cost of a plain fetch — much tighter.
   spa: {
-    trusted: { perMinute: 3, perDay: 60 },
+    trusted: { perMinute: 3, perDay: 12 },
     default: { perMinute: 1, perDay: 10 },
   },
   // Site-wide daily ceilings across ALL clients — the Netlify-credit
   // backstop that per-IP limits can't provide. Hitting these returns 503.
   // Both halved in 0.18.1 (perDay 2000 → 1000, spaPerDay 100 → 50) as an
   // extra safety margin.
+  //
+  // Invariant (enforced by tests/unit/rateLimitConfig.test.ts): no single
+  // client's daily allowance may exceed 25% of the matching global budget.
+  // The tier is chosen by the *target* URL, which the caller controls, so
+  // the trusted allowance is what an abuser gets. Before 0.19.0 it was
+  // 500/day against a 1000/day budget (and 60/day against a 50/day SPA
+  // budget): two addresses — or one, for SPA — could turn the site off for
+  // everyone until the window reset.
   global: { perDay: 1000, spaPerDay: 50 },
 };

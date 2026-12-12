@@ -30,7 +30,8 @@ const metapeekConfig = {
     externalUrl: null as string | null,
 
     userAgent: "MetaPeek/1.0 (+https://metapeek.icjia.app)",
-    fetchTimeoutMs: 10_000, // abort fetch after this long
+    fetchTimeoutMs: 10_000, // per-phase idle timeout (headers, then between body chunks)
+    totalTimeoutMs: 15_000, // wall-clock budget for the whole redirect chain
     maxResponseBytes: 5_242_880, // 5MB — modern SPAs with inline JS can exceed 1MB
     maxRedirects: 5, // follow up to N redirects
     maxUrlLength: 2048, // reject URLs longer than this

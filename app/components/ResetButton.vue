@@ -37,7 +37,7 @@ defineEmits<{ reset: [] }>();
   <div class="flex flex-col items-center text-center">
     <button
       type="button"
-      aria-label="Clear everything and start a new analysis"
+      :aria-label="`${label} — clear everything and start a new analysis`"
       class="group inline-flex items-center justify-center gap-3 min-h-[56px] px-8 py-3.5 rounded-xl font-semibold text-base shadow-lg bg-gray-900 text-white hover:bg-gray-800 active:bg-black dark:bg-white dark:text-gray-900 dark:hover:bg-gray-100 transition-colors focus:outline-none focus-visible:ring-4 focus-visible:ring-gray-900/40 dark:focus-visible:ring-white/50 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-gray-950"
       :class="block ? 'w-full sm:w-auto' : ''"
       @click="$emit('reset')"

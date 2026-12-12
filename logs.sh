@@ -217,12 +217,20 @@ fetch() {
     return 0
   fi
   command -v curl >/dev/null 2>&1 || die "curl is required"
+  # The secret key must only ever travel over TLS, to the host the operator
+  # configured: a typo'd or tampered SUPABASE_URL would otherwise send it in
+  # cleartext. --proto pins the scheme for the request itself as well.
+  case "$SUPABASE_URL" in
+    https://*) ;;
+    *) die "SUPABASE_URL must start with https:// (got: ${SUPABASE_URL%%/*}…) — refusing to send the secret key" ;;
+  esac
   local body status
-  body="$(curl -sS -w $'\n%{http_code}' \
-    -H "apikey: $SUPABASE_SECRET_KEY" \
-    -H "Authorization: Bearer $SUPABASE_SECRET_KEY" \
-    -H "Accept: application/json" \
-    "$url")" || die "could not reach $SUPABASE_URL — check the network and SUPABASE_URL"
+  # Headers go to curl on stdin (--config -), not as -H arguments: argv is
+  # visible to every local user through ps for as long as curl runs.
+  body="$(printf 'header = "apikey: %s"\nheader = "Authorization: Bearer %s"\nheader = "Accept: application/json"\n' \
+      "$SUPABASE_SECRET_KEY" "$SUPABASE_SECRET_KEY" \
+    | curl -sS --proto '=https' --config - -w $'\n%{http_code}' "$url")" \
+    || die "could not reach $SUPABASE_URL — check the network and SUPABASE_URL"
   status="${body##*$'\n'}"
   body="${body%$'\n'*}"
   case "$status" in
@@ -360,20 +368,39 @@ if not body:
           else "no matching requests on file", file=sys.stderr)
     sys.exit(0)
 
-one_line = lambda c: c.replace("\r", " ").replace("\n", " ")
+# Every cell below is attacker-influenced (user_agent, target_url, error text
+# all originate in anonymous requests), so nothing reaches a terminal, a
+# spreadsheet or a Markdown renderer raw.
+import re
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f\x80-\x9f]")
+
+def one_line(c):
+    # No line breaks, and no control bytes: ESC / C1 sequences in a logged
+    # user agent would otherwise drive the operator's terminal.
+    return _CONTROL.sub("", str(c).replace("\r", " ").replace("\n", " ").replace("\t", " "))
+
+def sheet_safe(c):
+    # CSV/TSV land in Excel, Numbers and Sheets, which execute a cell that
+    # starts with = + - or @ as a formula. A leading apostrophe makes it text.
+    c = one_line(c)
+    return "'" + c if c[:1] in ("=", "+", "-", "@") else c
+
+def md_safe(c):
+    return re.sub(r"([\\`*_{}\[\]()#+!|<>~@])", r"\\\1", one_line(c))
 
 if fmt == "csv":
     import csv
     w = csv.writer(sys.stdout, lineterminator="\n")
-    w.writerow(header); w.writerows(body)
+    w.writerow(header); w.writerows([[sheet_safe(c) for c in r] for r in body])
 elif fmt == "tsv":
     print(caption, file=sys.stderr)
-    for r in [header] + body:
-        print("\t".join(one_line(c).replace("\t", " ") for c in r))
+    print("\t".join(header))
+    for r in body:
+        print("\t".join(sheet_safe(c) for c in r))
 elif fmt == "md":
     print(caption, file=sys.stderr)
-    esc = lambda c: one_line(c).replace("|", "\\|")
-    print("| " + " | ".join(esc(c) for c in header) + " |")
+    esc = md_safe
+    print("| " + " | ".join(header) + " |")
     print("|" + "|".join("---" for _ in header) + "|")
     for r in body:
         print("| " + " | ".join(esc(c) for c in r) + " |")

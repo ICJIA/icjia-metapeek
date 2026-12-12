@@ -218,3 +218,79 @@ describe("SSRF Protection", () => {
     // covered in integration tests
   });
 });
+
+describe("SSRF address classification — ranges added in 0.19.0", () => {
+  it("blocks carrier-grade NAT / shared address space (100.64.0.0/10)", () => {
+    expect(isPrivateIp("100.64.0.1")).toBe(true);
+    expect(isPrivateIp("100.127.255.255")).toBe(true);
+    expect(isPrivateIp("100.63.255.255")).toBe(false);
+    expect(isPrivateIp("100.128.0.1")).toBe(false);
+  });
+
+  it("blocks benchmarking, protocol-assignment and documentation ranges", () => {
+    expect(isPrivateIp("198.18.0.1")).toBe(true);
+    expect(isPrivateIp("198.19.255.255")).toBe(true);
+    expect(isPrivateIp("198.20.0.1")).toBe(false);
+    expect(isPrivateIp("192.0.0.1")).toBe(true);
+    expect(isPrivateIp("192.0.2.1")).toBe(true);
+    expect(isPrivateIp("198.51.100.1")).toBe(true);
+    expect(isPrivateIp("203.0.113.1")).toBe(true);
+    expect(isPrivateIp("192.88.99.1")).toBe(true);
+  });
+
+  it("rejects IPv4 strings that are not plain dotted quads", () => {
+    expect(isPrivateIp("1.1.1.1 ")).toBe(true);
+    expect(isPrivateIp("0x7f.0.0.1")).toBe(true);
+    expect(isPrivateIp("1e1.1.1.1")).toBe(true);
+    expect(isPrivateIp("")).toBe(true);
+  });
+
+  it("judges NAT64 addresses by their embedded IPv4", () => {
+    expect(isPrivateIpv6("64:ff9b::7f00:1")).toBe(true); // 127.0.0.1
+    expect(isPrivateIpv6("64:ff9b::a9fe:a9fe")).toBe(true); // 169.254.169.254
+    expect(isPrivateIpv6("64:ff9b::10.0.0.1")).toBe(true);
+    expect(isPrivateIpv6("64:ff9b::808:808")).toBe(false); // 8.8.8.8
+    expect(isPrivateIpv6("64:ff9b:1::1")).toBe(true); // local-use NAT64
+  });
+
+  it("judges 6to4 addresses by their embedded IPv4", () => {
+    expect(isPrivateIpv6("2002:7f00:1::1")).toBe(true); // 127.0.0.1
+    expect(isPrivateIpv6("2002:c0a8:101::1")).toBe(true); // 192.168.1.1
+    expect(isPrivateIpv6("2002:808:808::1")).toBe(false); // 8.8.8.8
+  });
+
+  it("blocks IPv4-compatible, IPv4-translated, Teredo, documentation and site-local", () => {
+    expect(isPrivateIpv6("::127.0.0.1")).toBe(true);
+    expect(isPrivateIpv6("::7f00:1")).toBe(true);
+    expect(isPrivateIpv6("::ffff:0:127.0.0.1")).toBe(true);
+    expect(isPrivateIpv6("2001:0:4136:e378:8000:63bf:3fff:fdd2")).toBe(true);
+    expect(isPrivateIpv6("2001:db8::1")).toBe(true);
+    expect(isPrivateIpv6("fec0::1")).toBe(true);
+    expect(isPrivateIpv6("100::1")).toBe(true);
+  });
+
+  it("handles bracketed, zoned and hex-form IPv4-mapped addresses", () => {
+    expect(isPrivateIpv6("[::1]")).toBe(true);
+    expect(isPrivateIpv6("fe80::1%eth0")).toBe(true);
+    expect(isPrivateIpv6("::ffff:7f00:1")).toBe(true);
+    expect(isPrivateIpv6("::ffff:808:808")).toBe(false);
+    expect(isPrivateIpv6("gggg::1")).toBe(true);
+  });
+
+  it("still allows ordinary public IPv6", () => {
+    expect(isPrivateIpv6("2606:4700:4700::1111")).toBe(false);
+    expect(isPrivateIpv6("2001:4860:4860::8888")).toBe(false);
+    expect(isPrivateIpv6("2a00:1450:4001:81b::200e")).toBe(false);
+  });
+});
+
+describe("validateUrl — control characters", () => {
+  it.each(["https://example.com/\u0000", "https://example.com/a\u001b[2J", "https://exa\nmple.com/", "https://example.com/\u0085"])(
+    "rejects a URL containing a control character (%#)",
+    async (url) => {
+      const result = await validateUrl(url);
+      expect(result.ok).toBe(false);
+      expect(result.reason).toBe("URL contains control characters");
+    },
+  );
+});

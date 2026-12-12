@@ -75,3 +75,38 @@ describe("validateUrlForSpa", () => {
     expect(pickPinnedAddress(result.resolved)).toBeTruthy();
   });
 });
+
+describe("Chromium binary pin", () => {
+  // The renderer runs attacker-chosen pages with --no-sandbox. The JS wrapper
+  // (@sparticuz/chromium-min) and the binary pack it downloads are versioned
+  // separately; if only one is bumped, the launch flags and the binary
+  // disagree — or worse, the binary silently stays on an old Chromium.
+  it("downloads the pack that matches the installed @sparticuz/chromium-min", async () => {
+    const { readFile } = await import("node:fs/promises");
+    const { resolve } = await import("node:path");
+    const root = resolve(import.meta.dirname, "../..");
+    const pkg = JSON.parse(await readFile(resolve(root, "package.json"), "utf8"));
+    const source = await readFile(
+      resolve(root, "netlify/functions/fetch-spa.mjs"),
+      "utf8",
+    );
+    const wanted = String(pkg.dependencies["@sparticuz/chromium-min"]).replace(
+      /^[^\d]*/,
+      "",
+    );
+    expect(source).toContain(
+      `/download/v${wanted}/chromium-v${wanted}-pack.x64.tar`,
+    );
+  });
+
+  it("uses one SSRF address classifier for both fetchers", async () => {
+    const { readFile } = await import("node:fs/promises");
+    const { resolve } = await import("node:path");
+    const source = await readFile(
+      resolve(import.meta.dirname, "../../netlify/functions/fetch-spa.mjs"),
+      "utf8",
+    );
+    expect(source).toContain('from "../../shared/ssrf-core.mjs"');
+    expect(source).not.toMatch(/function isPrivateIp/);
+  });
+});

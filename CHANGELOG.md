@@ -15,6 +15,7 @@ finding, why it mattered in this codebase, and what was done about it — in
 
 | Date | Scan | Result |
 |------|------|--------|
+| **2026-12-12** | [Full red team / blue team audit](SECURITY-AUDIT.md#scan--2026-12-12--full-red-team--blue-team-audit-0190) | 0 critical, 4 high, 5 medium, 12 low/info — **21 fixed in 0.19.0**; 10 residual items open or accepted. Chromium 143 → 158; audit drift (4 critical / 74 high) cleared and the disabled CI watchdog re-enabled; rate limiter no longer fails open on a NUL byte; hostile-HTML CPU and memory blowups removed |
 | **2026-08-24** | [Dependency drift sweep + proxy hardening](SECURITY-AUDIT.md#scan--2026-08-24--dependency-drift-sweep--proxy-hardening) | 67 advisories found (3 critical / 33 high) after 3 months of unwatched drift. All fixed via refreshed `pnpm.overrides`; 3 remain with no upstream patch and are listed in `auditConfig.ignoreCves` (unreachable code paths). Also: SPA renderer DNS-pinned (DR-03), non-HTML responses rejected pre-download (DR-04), rate-limit table de-duplicated (DR-05), weekly CI audit added (DR-06), OG-image runtime removed (DR-07), and **a 2-month-old production 502 on `/api/analyze` found and fixed** (DR-08). |
 | **2026-07-17** | [RT-10 realized in production](SECURITY-AUDIT.md#scan--2026-07-17--rate-limiting-was-never-active-rt-10-realized) | Rate limiting was **never active** — Nitro deploys all routes as one function, so Netlify never read the per-route configs (nuxt/nuxt#33721). Practical severity HIGH, not the LOW originally filed. Application-level enforcement shipped in 0.15.0. |
 | **2026-05-26** | [Supply-chain CVEs + header baseline](SECURITY-AUDIT.md#scan--2026-05-26--supply-chain-cves--header-baseline) | 3 dependency CVEs pinned out (undici, h3, fast-xml-parser); CSP gained `base-uri`/`form-action`/`object-src`/`upgrade-insecure-requests`; COOP/CORP added; Permissions-Policy expanded to 20+ features; yarn → pnpm. All fixed in v0.14.0. |
@@ -23,8 +24,8 @@ finding, why it mattered in this codebase, and what was done about it — in
 ### Current status
 
 - `pnpm audit --prod --audit-level high` → **exits clean**
-- 3 advisories have no upstream patch (`extract-zip` CVE-2026-56876, `image-size` CVE-2025-71329/71330) and are listed explicitly in `pnpm.auditConfig.ignoreCves` — neither code path is reachable in MetaPeek, and listing them keeps a genuinely new finding failing the build. Re-review when `puppeteer-core` / `@nuxtjs/seo` upgrade. See DR-02
-- **292** unit, security, and integration tests pass (plus 8 Playwright e2e)
+- 2 advisories have no upstream patch (`image-size` CVE-2025-71329/71330) and are listed explicitly in `pnpm.auditConfig.ignoreCves`; 5 moderate advisories remain with no in-range fix. None is reachable with attacker input — see SECURITY-AUDIT.md O-9
+- **345** unit, security, and integration tests pass (plus 8 Playwright e2e)
 - Production build succeeds with the Nitro netlify preset, prerender included
 - Re-checked automatically: `.github/workflows/audit.yml`, weekly and on every dependency change
 
@@ -45,6 +46,92 @@ A full axe-core (WCAG 2.1 AA) accessibility audit was performed on 2026-03-26 us
 | ARIA landmarks | PASS | Live regions properly nested in landmarks |
 
 **Tests:** 5 Playwright tests (3 axe-core scans + 2 keyboard navigation) — all passing with 0 violations.
+
+---
+
+## [0.19.0] - 2026-12-12
+
+A full red team / blue team audit and everything it found. 21 findings fixed
+(4 high, 5 medium, 12 low/info); 10 residual items are open or accepted. Full
+write-up: [SECURITY-AUDIT.md](SECURITY-AUDIT.md#scan--2026-12-12--full-red-team--blue-team-audit-0190).
+
+**Before deploying:** the SPA renderer changes (Chromium 158, WebRTC lockdown)
+cannot be run on macOS. Exercise `/api/fetch-spa` on the Deploy Preview first.
+
+### Security
+
+- **SPA renderer: Chromium 143 → 158** (`@sparticuz/chromium-min` 158.0.1,
+  `puppeteer-core` 26). The pinned binary was eleven months old and runs
+  attacker-chosen pages with `--no-sandbox`. A test now fails if the wrapper
+  and the binary pack URL drift apart. (RB-01)
+- **Dependency audit: 4 critical / 74 high → clean** at
+  `--prod --audit-level high`. The weekly `audit` workflow had failed since
+  14 September and was then disabled by GitHub for repository inactivity; it
+  is re-enabled. All 20 open Dependabot PRs are superseded. (RB-02)
+- **The rate limiter no longer fails open on a NUL byte.** `?url=…/%00` made
+  the Supabase RPC reject the log row, and the limiter fell back to the
+  per-instance memory store — bypassing the durable limits and the global
+  daily budget. Log fields are now sanitized, a rejected log row is retried
+  without it, and URLs with control characters are refused. (RB-03)
+- **Hostile HTML can no longer burn CPU or memory.** Head/body extraction is
+  linear-time (`shared/html-extract.mjs`; the old regexes took 13.6 s on
+  160 KB), and the parser uses cheerio's htmlparser2 backend (12 KB of markup
+  used to become a 1.2 GB DOM). (RB-04, RB-05)
+- **No client may hold more than 25% of a global daily budget.** Trusted
+  `perDay` 500 → 250; trusted SPA `perDay` 60 → 12. Two addresses (one, for
+  SPA) could previously exhaust the site-wide budget. (RB-06)
+- **Markdown export escapes every page-derived value** and sizes code fences
+  to their content. (RB-07)
+- **15-second wall-clock deadline** for a fetch and its redirects; deadlines
+  on the og:image probe and on `page.content()`. (RB-08)
+- **`request_log` stores redacted target URLs.** Credential-like parameter
+  names are matched by pattern, and fragments are dropped. (RB-09)
+- **WebRTC disabled in the renderer** — it could send UDP to IP literals
+  despite DNS pinning. (RB-10)
+- **One SSRF address classifier** (`shared/ssrf-core.mjs`) for both fetchers,
+  now also blocking CGNAT, benchmarking and documentation ranges, NAT64, 6to4,
+  Teredo and site-local. (RB-11)
+- `/api/analyze` is not CDN-cached when `METAPEEK_API_KEY` is set. (RB-13)
+- Only a well-formed language tag is echoed into the AI handoff text. (RB-14)
+- `logs.sh`: spreadsheet-formula and terminal-escape neutralization; the
+  secret key is passed to curl on stdin, not argv; non-HTTPS URLs refused.
+  (RB-18)
+- CLI: `100.64.0.0/10` blocked; `--tests` no longer falls back to a script in
+  the current directory. (RB-19)
+- CI actions pinned to commit SHAs. (RB-21)
+
+### Fixed
+
+- **robots.txt / llms.txt were reported missing on redirecting sites.**
+  `/api/ai-check` did not follow redirects, so an apex → www redirect read as
+  "no robots.txt". It now follows them (per-hop SSRF validation, same site,
+  text only), and the client asks about the origin the page finally lives on.
+  (RB-12)
+- **A target that answers 4xx/5xx is called out.** `/api/analyze` returns
+  `statusCode` and `redirectChain`; the web UI warns that the results describe
+  an error or bot-challenge page.
+- Non-object JSON-LD (`null`, numbers, arrays of them) no longer crashes
+  analysis, rendering or export. (RB-15)
+- Relative `og:image`, `twitter:image` and favicon URLs resolve against the
+  analyzed page instead of MetaPeek's own origin; `/api/analyze` probes a
+  relative `og:image` too. (RB-16)
+- URL-mode exports contain the HTML that was analyzed (they used to embed
+  whatever had been pasted earlier) and record the source URL. (RB-17)
+- `app.config.ts` moved to `app/`: Nuxt 4.7 no longer reads it from the repo
+  root, which silently reverted the theme to the default green. The dead
+  Nuxt UI v2-style `card`/`button` keys were removed.
+- Accessibility: two buttons now include their visible text in their
+  accessible name (WCAG 2.5.3, newly checked by axe-core 4.14).
+
+### Changed
+
+- Nuxt 4.5 → 4.7, Nuxt UI 4.11 → 4.13, Vue 3.5.47, undici 8.14, ESLint 10,
+  Vitest 5, happy-dom 21, Playwright 1.66.
+- pnpm overrides stay inside their major version (an open-ended `>=` had let
+  `brace-expansion@1` resolve to 5.x).
+- The deployed rate-limit schema (`rate_limits`, `request_log`,
+  `check_rate_limits`) is recorded in `docs/migrations/`.
+- Tests: 292 → 345 unit/security/integration; 8 Playwright e2e.
 
 ---
 

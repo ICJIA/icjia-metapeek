@@ -9,13 +9,36 @@ import { load } from "cheerio";
 import type { MetaTags } from "./types";
 
 /**
+ * Parse with cheerio's htmlparser2 backend, not the default parse5.
+ *
+ * parse5 implements the HTML spec's tree-construction rules in full,
+ * including "reconstruct the active formatting elements": a 12 KB page of
+ * `<p><b a0><b a1>…</p><p>x<p>x…` becomes a million-node, 1.2 GB DOM. On the
+ * server that is an out-of-memory kill mid-request (no log row, a full
+ * function timeout billed); in the browser it is a dead tab. htmlparser2 is
+ * a forgiving streaming tokenizer that never synthesizes elements, so the
+ * tree is always linear in the input. MetaPeek only reads attributes of
+ * <meta>/<link>/<html> and the text of <title>/<h1>/<script>, for which the
+ * two backends agree (see tests/security/hostileHtml.test.ts).
+ */
+const PARSER_OPTIONS = {
+  xml: {
+    xmlMode: false,
+    decodeEntities: true,
+    lowerCaseTags: true,
+    lowerCaseAttributeNames: true,
+    recognizeSelfClosing: false,
+  },
+} as const;
+
+/**
  * Parses HTML string and extracts all meta tags into a structured object.
  *
  * @param html - HTML string (full document or head section)
  * @returns MetaTags object with title, description, og, twitter, etc.
  */
 export function parseMetaTags(html: string): MetaTags {
-  const $ = load(html);
+  const $ = load(html, PARSER_OPTIONS);
 
   // Helper to get meta content by selector
   const getMeta = (selector: string): string | undefined => {
@@ -138,8 +161,19 @@ export function parseMetaTags(html: string): MetaTags {
   const structuredData: Array<Record<string, unknown>> = [];
   $('script[type="application/ld+json"]').each((_, script) => {
     try {
-      const data = JSON.parse($(script).html() || "");
-      structuredData.push(data);
+      // JSON-LD is attacker-controlled: `null`, a number, a string or an
+      // array of such are all valid JSON, and every consumer dereferences
+      // these as objects (schema["@type"]). Keep plain objects only —
+      // flattening a top-level array and dropping non-object @graph entries —
+      // so one hostile <script> cannot crash the analysis.
+      const data: unknown = JSON.parse($(script).html() || "");
+      for (const item of Array.isArray(data) ? data : [data]) {
+        if (!isPlainObject(item)) continue;
+        if (Array.isArray(item["@graph"])) {
+          item["@graph"] = item["@graph"].filter(isPlainObject);
+        }
+        structuredData.push(item);
+      }
     } catch {
       // Invalid JSON - skip silently (expected for malformed pages)
     }
@@ -379,4 +413,9 @@ export function parseMetaTags(html: string): MetaTags {
     structuredData,
     seoInsights,
   };
+}
+
+/** True for a non-null, non-array object — the only shape a schema can be. */
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

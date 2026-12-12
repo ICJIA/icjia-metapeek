@@ -14,6 +14,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { cleanText, redactUrlSecrets } from "./error-log-core.mjs";
 
 /**
  * @typedef {{ perMinute: number, perDay: number }} TierLimits
@@ -230,7 +231,10 @@ export function createSupabaseStore({ url, secretKey, timeoutMs = 2000, fetchImp
           signal: controller.signal,
         });
         if (!res.ok) {
-          throw new Error(`rate-limit RPC returned HTTP ${res.status}`);
+          throw Object.assign(
+            new Error(`rate-limit RPC returned HTTP ${res.status}`),
+            { status: res.status },
+          );
         }
         const data = await res.json();
         return {
@@ -277,18 +281,43 @@ export async function checkRateLimit({ ip, targetUrl, config, scope, env, memory
   if (url && secretKey) {
     try {
       const store = createSupabaseStore({ url, secretKey, fetchImpl });
+      // Every field here is attacker-supplied. It is redacted (credentials
+      // for the TARGET site must not sit in request_log for 90 days) and
+      // stripped of characters Postgres rejects — see cleanText.
       const logPayload = logMeta
         ? {
             scope,
-            path: logMeta.path,
-            target_url: targetUrl,
-            target_host: safeHost(targetUrl),
+            path: cleanText(logMeta.path, 200),
+            target_url:
+              typeof targetUrl === "string"
+                ? cleanText(redactUrlSecrets(targetUrl), 2048)
+                : undefined,
+            target_host: cleanText(safeHost(targetUrl), 255),
             tier,
             ip_hash: hashIp(ip),
-            user_agent: logMeta.userAgent,
+            user_agent: cleanText(logMeta.userAgent, 300),
           }
         : undefined;
-      const verdict = await store.check(checks, logPayload);
+      let verdict;
+      try {
+        verdict = await store.check(checks, logPayload);
+      } catch (error) {
+        // A 4xx means Postgres/PostgREST rejected the *request*, and the only
+        // caller-influenced part of it is the log row. Losing a log row is
+        // acceptable; losing the limiter is not — so count again without it
+        // rather than dropping to the memory store, where the global daily
+        // budget does not exist.
+        const status = /** @type {{ status?: number }} */ (error)?.status;
+        if (!logPayload || typeof status !== "number" || status < 400 || status >= 500) {
+          throw error;
+        }
+        log?.({
+          level: "error",
+          event: "rate_limit_log_rejected",
+          error: error instanceof Error ? error.message : String(error),
+        });
+        verdict = await store.check(checks, undefined);
+      }
       return { ...verdict, source: "supabase" };
     } catch (error) {
       log?.({

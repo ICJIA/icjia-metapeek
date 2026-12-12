@@ -108,6 +108,8 @@ const renderedWithJs = ref(false);
 const imageAnalysisResult = ref<ImageAnalysisResult | undefined>(undefined);
 /** Raw HTML that was parsed (from proxy head or pasted HTML) — for debug view */
 const rawHeadHtml = ref<string>("");
+/** Final URL of the fetched page (after redirects); "" in paste mode. */
+const fetchedFinalUrl = ref<string>("");
 
 // Compute meta tag score when diagnostics are available
 const metaScore = computed(() =>
@@ -181,6 +183,8 @@ watch(inputHtml, () => {
 // Reset results when switching modes
 watch(inputMode, () => {
   analysisEpoch.value++;
+  rawHeadHtml.value = "";
+  fetchedFinalUrl.value = "";
   parsedTags.value = null;
   diagnostics.value = null;
   hasAnalyzed.value = false;
@@ -317,9 +321,24 @@ const handleFetchUrl = async () => {
     diagnostics.value = generateDiagnostics(tags, imageAnalysisResult.value);
     hasAnalyzed.value = true;
     rawHeadHtml.value = response.head;
+    fetchedFinalUrl.value = response.finalUrl || inputUrl.value;
 
-    // Trigger AI readiness check (non-blocking)
-    assessFromUrl(tags, inputUrl.value);
+    // The target answered with an error status: what was analyzed is an
+    // error page or a bot challenge, not the page the user meant.
+    if (response.statusCode >= 400) {
+      toast.add({
+        title: `Target returned HTTP ${response.statusCode}`,
+        description:
+          "These results describe an error or bot-challenge page, not the real page. The site may be blocking automated requests.",
+        icon: "i-heroicons-exclamation-triangle",
+        color: "warning",
+        duration: 12000,
+      });
+    }
+
+    // Trigger AI readiness check (non-blocking). robots.txt and llms.txt
+    // belong to the origin the page finally lives on, not the one typed.
+    assessFromUrl(tags, response.finalUrl || inputUrl.value);
     assessSeoFromUrl(tags);
 
     // SPA detection heuristic: suggest JS rendering when the page appears to be
@@ -396,10 +415,11 @@ const handleFetchSpa = async () => {
     diagnostics.value = generateDiagnostics(tags, imageAnalysisResult.value);
     hasAnalyzed.value = true;
     rawHeadHtml.value = response.head;
+    fetchedFinalUrl.value = response.finalUrl || inputUrl.value;
     renderedWithJs.value = true;
 
     // Trigger AI readiness check (non-blocking)
-    assessFromUrl(tags, inputUrl.value);
+    assessFromUrl(tags, response.finalUrl || inputUrl.value);
     assessSeoFromUrl(tags);
 
     fetchStatus.setComplete(response.timing);
@@ -449,24 +469,52 @@ const resolveUrl = (
   baseUrl: string | undefined,
 ): string | undefined => {
   if (!relativeUrl) return undefined;
-  // Already absolute
-  if (relativeUrl.startsWith("http://") || relativeUrl.startsWith("https://")) {
-    return relativeUrl;
-  }
-  // No base URL available
-  if (!baseUrl) return undefined;
   try {
-    return new URL(relativeUrl, baseUrl).href;
+    // With no base, only an already-absolute URL parses. Either way the
+    // result must be http(s): a value handed to <img src> must never be
+    // relative (the browser would resolve it against MetaPeek's own origin —
+    // e.g. og:image="/api/analyze?url=…" would make every viewer's browser
+    // spend their rate-limit quota) nor a data:/javascript:/file: URL.
+    const resolved = baseUrl
+      ? new URL(relativeUrl, baseUrl)
+      : new URL(relativeUrl);
+    if (resolved.protocol !== "http:" && resolved.protocol !== "https:") {
+      return undefined;
+    }
+    return resolved.href;
   } catch {
     return undefined;
   }
 };
 
+/** Base for resolving the page's relative URLs: where it actually lives. */
+const pageBaseUrl = computed(() => {
+  for (const candidate of [
+    fetchedFinalUrl.value,
+    parsedTags.value?.og.url,
+    parsedTags.value?.canonical,
+  ]) {
+    if (candidate && /^https?:\/\//i.test(candidate)) return candidate;
+  }
+  return undefined;
+});
+
+/** og:image as an absolute http(s) URL, or undefined (placeholder shown). */
+const resolvedOgImage = computed(() =>
+  resolveUrl(parsedTags.value?.og.image, pageBaseUrl.value),
+);
+
+/** twitter:image as an absolute http(s) URL, falling back to og:image. */
+const resolvedTwitterImage = computed(
+  () =>
+    resolveUrl(parsedTags.value?.twitter.image, pageBaseUrl.value) ||
+    resolvedOgImage.value,
+);
+
 // Computed resolved favicon URL
 const resolvedFavicon = computed(() => {
   if (!parsedTags.value) return undefined;
-  const baseUrl = parsedTags.value.og.url || parsedTags.value.canonical;
-  return resolveUrl(parsedTags.value.favicon, baseUrl);
+  return resolveUrl(parsedTags.value.favicon, pageBaseUrl.value);
 });
 
 // Tab items for results
@@ -536,7 +584,12 @@ const exportSnapshot = (): ExportSnapshot => ({
   diagnostics: diagnostics.value,
   score: metaScore.value,
   aiResult: aiResult.value,
-  originalHtml: extractHeadSection(inputHtml.value),
+  // What was actually analyzed: the pasted head in paste mode, the fetched
+  // head in URL mode. (This used to always read the paste box, so a URL-mode
+  // report embedded whatever HTML had been pasted earlier — possibly another
+  // site's private markup.)
+  originalHtml: rawHeadHtml.value,
+  sourceUrl: inputMode.value === "url" ? fetchedFinalUrl.value || null : null,
 });
 
 const dateStamp = () => new Date().toISOString().split("T")[0];
@@ -631,9 +684,13 @@ const exportAsHtml = () => {
         <div class="flex items-center justify-between h-20 sm:h-24">
           <button
             class="flex items-center gap-4 cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500 rounded-lg p-1 -m-1"
-            aria-label="Reset MetaPeek"
+            title="Reset and start over"
             @click="resetAll"
           >
+            <!-- No aria-label: it would replace the visible text as the accessible
+                 name (WCAG 2.5.3 Label in Name). The action is appended for
+                 screen readers instead. -->
+            <span class="sr-only">Reset and start over:</span>
             <img
               src="~/assets/images/icjia-logo.png"
               alt="ICJIA Logo"
@@ -1046,7 +1103,7 @@ Tip: Right-click on your webpage → 'View Page Source' → Copy the <head> sect
           </div>
         </div>
         <ImageAnalysis
-          :image-url="parsedTags.og.image"
+          :image-url="resolvedOgImage"
           @analysis-complete="handleImageAnalysisComplete"
         />
       </div>
@@ -1081,12 +1138,12 @@ Tip: Right-click on your webpage → 'View Page Source' → Copy the <head> sect
           <PreviewFacebook
             :title="parsedTags.og.title"
             :description="parsedTags.og.description"
-            :image="parsedTags.og.image"
+            :image="resolvedOgImage"
           />
           <PreviewLinkedIn
             :title="parsedTags.og.title"
             :description="parsedTags.og.description"
-            :image="parsedTags.og.image"
+            :image="resolvedOgImage"
           />
           <PreviewTwitter
             :card="parsedTags.twitter.card"
@@ -1094,25 +1151,25 @@ Tip: Right-click on your webpage → 'View Page Source' → Copy the <head> sect
             :description="
               parsedTags.twitter.description || parsedTags.og.description
             "
-            :image="parsedTags.twitter.image || parsedTags.og.image"
+            :image="resolvedTwitterImage"
           />
           <PreviewWhatsApp
             :title="parsedTags.og.title || parsedTags.title"
             :description="parsedTags.og.description || parsedTags.description"
-            :image="parsedTags.og.image"
+            :image="resolvedOgImage"
             :url="parsedTags.og.url || parsedTags.canonical"
           />
           <PreviewSlack
             :title="parsedTags.og.title || parsedTags.title"
             :description="parsedTags.og.description || parsedTags.description"
-            :image="parsedTags.og.image"
+            :image="resolvedOgImage"
             :favicon="resolvedFavicon"
             :url="parsedTags.og.url || parsedTags.canonical"
           />
           <PreviewiMessage
             :title="parsedTags.og.title || parsedTags.title"
             :description="parsedTags.og.description || parsedTags.description"
-            :image="parsedTags.og.image"
+            :image="resolvedOgImage"
             :url="parsedTags.og.url || parsedTags.canonical"
           />
         </div>

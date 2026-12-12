@@ -12,8 +12,9 @@
  *   (closing the DNS-rebinding TOCTOU window) and every other hostname
  *   resolves to NOTFOUND (--host-resolver-rules)
  * - No credentials, no cookies, no local storage
- * - Page timeout (10s) + function timeout (26s on Netlify Pro)
- * - Rate limited via Netlify edge (3/min)
+ * - Page timeout (12s) + function timeout (26s on Netlify Pro)
+ * - Rate limited in-function (shared/rate-limit-core.mjs, Supabase-backed)
+ *   plus a coarse Netlify edge limit (3/min per IP)
  *
  * @module netlify/functions/fetch-spa
  */
@@ -33,6 +34,8 @@ import {
   redactUrlSecrets,
   classifyBlockReason,
 } from "../../shared/error-log-core.mjs";
+import { isPrivateIp, isPrivateIpv6 } from "../../shared/ssrf-core.mjs";
+import { extractHead, extractBodySnippet } from "../../shared/html-extract.mjs";
 
 // ═══════════════════════════════════════════════════════════
 // CONFIGURATION
@@ -40,6 +43,7 @@ import {
 
 const MAX_URL_LENGTH = 2048;
 const PAGE_TIMEOUT_MS = 12_000;
+const CONTENT_TIMEOUT_MS = 5_000;
 const MAX_RESPONSE_BYTES = 5_242_880; // 5MB
 const RATE_LIMIT_WINDOW = 60;
 const RATE_LIMIT_MAX = 3;
@@ -49,10 +53,13 @@ const RATE_LIMIT_MAX = 3;
 // function (JS + deps) bundles cleanly under pnpm — shipping the 65MB
 // brotli binaries inside the function zip is what broke this function
 // after the pnpm migration. Keep the version pinned to the
-// @sparticuz/chromium-min dependency version.
+// @sparticuz/chromium-min dependency version — tests/security/
+// fetchSpaPinning.test.ts fails the build if the two drift. This binary
+// renders attacker-chosen pages with --no-sandbox, so it must track
+// upstream: bump the dependency and this URL together, at least quarterly.
 const CHROMIUM_PACK_URL =
   process.env.CHROMIUM_PACK_URL ||
-  "https://github.com/Sparticuz/chromium/releases/download/v143.0.4/chromium-v143.0.4-pack.x64.tar";
+  "https://github.com/Sparticuz/chromium/releases/download/v158.0.1/chromium-v158.0.1-pack.x64.tar";
 
 // Tiered limits come from shared/rate-limit-config.mjs — the same module
 // metapeek.config.ts uses, so the two contexts cannot drift. esbuild bundles
@@ -76,8 +83,9 @@ function clientIp(req) {
 }
 
 // ═══════════════════════════════════════════════════════════
-// SSRF PROTECTION (self-contained — no Nitro imports)
-// Mirrors server/utils/proxy.ts logic for private IP blocking
+// SSRF PROTECTION (no Nitro imports)
+// Address classification is shared/ssrf-core.mjs — the same module
+// server/utils/proxy.ts uses, so the two contexts cannot drift.
 // ═══════════════════════════════════════════════════════════
 
 const BLOCKED_HOSTNAMES = new Set([
@@ -85,40 +93,20 @@ const BLOCKED_HOSTNAMES = new Set([
   "metadata.google.internal", "169.254.169.254",
 ]);
 
-function isPrivateIp(ip) {
-  const parts = ip.split(".").map(Number);
-  if (parts.length !== 4 || parts.some((p) => isNaN(p) || p < 0 || p > 255)) return true;
-  const [a, b] = parts;
-  if (a === 10) return true;                          // 10.0.0.0/8
-  if (a === 172 && b >= 16 && b <= 31) return true;   // 172.16.0.0/12
-  if (a === 192 && b === 168) return true;             // 192.168.0.0/16
-  if (a === 127) return true;                          // 127.0.0.0/8
-  if (a === 169 && b === 254) return true;             // 169.254.0.0/16 (cloud metadata)
-  if (a === 0) return true;                            // 0.0.0.0/8
-  if (a >= 224 && a <= 239) return true;               // 224.0.0.0/4 multicast
-  if (a >= 240) return true;                           // 240.0.0.0/4 reserved
-  return false;
-}
-
-function isPrivateIpv6(ip) {
-  const normalized = ip.toLowerCase().trim();
-  if (normalized === "::1" || normalized === "::") return true;
-  if (normalized.startsWith("fc") || normalized.startsWith("fd")) return true;   // ULA
-  if (normalized.startsWith("fe8") || normalized.startsWith("fe9") ||
-      normalized.startsWith("fea") || normalized.startsWith("feb")) return true; // link-local
-  if (normalized.startsWith("ff")) return true;                                  // multicast
-  // IPv4-mapped: ::ffff:x.x.x.x
-  const v4match = normalized.match(/::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-  if (v4match) return isPrivateIp(v4match[1]);
-  return false;
-}
-
 export async function validateUrlForSpa(input) {
   if (typeof input !== "string" || input.trim().length === 0) {
     return { ok: false, reason: "URL is required" };
   }
   if (input.length > MAX_URL_LENGTH) {
     return { ok: false, reason: `URL exceeds ${MAX_URL_LENGTH} characters` };
+  }
+
+  // Control characters (NUL, CR/LF, ESC…) have no place in a URL. The WHATWG
+  // parser quietly strips or encodes them, so what gets validated would not
+  // be what was typed — and they poison logs and stores downstream.
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f-\u009f]/.test(input)) {
+    return { ok: false, reason: "URL contains control characters" };
   }
 
   let parsed;
@@ -210,6 +198,23 @@ export function pickPinnedAddress(resolved) {
  */
 export function buildHostResolverRules(hostname, pinnedAddress) {
   return `MAP ${hostname} ${pinnedAddress}, MAP * ~NOTFOUND`;
+}
+
+/**
+ * Rejects with `message` if `promise` has not settled within `ms`.
+ *
+ * @template T
+ * @param {Promise<T>} promise
+ * @param {number} ms
+ * @param {string} message
+ * @returns {Promise<T>}
+ */
+export function withTimeout(promise, ms, message) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -419,13 +424,38 @@ export default async (req) => {
         "--metrics-recording-only",
         "--no-first-run",
         "--mute-audio",
+        // WebRTC is the one network path that ignores host-resolver-rules: an
+        // ICE server given as an IP literal (stun:10.0.0.5:3478) gets a UDP
+        // packet from this function. Forbid non-proxied UDP; RTCPeerConnection
+        // itself is removed from the page below as a second layer.
+        "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+        "--webrtc-ip-handling-policy=disable_non_proxied_udp",
       ],
-      defaultViewport: chromium.defaultViewport,
+      // chromium-min ≥ 138 no longer exports defaultViewport/headless; it
+      // ships chrome-headless-shell only, so say so explicitly.
+      defaultViewport: { width: 1280, height: 800 },
       executablePath,
-      headless: chromium.headless,
+      headless: "shell",
     });
 
     const page = await browser.newPage();
+
+    // Remove the WebRTC entry points before any page script runs.
+    await page.evaluateOnNewDocument(() => {
+      for (const name of [
+        "RTCPeerConnection",
+        "webkitRTCPeerConnection",
+        "RTCDataChannel",
+        "RTCSessionDescription",
+        "RTCIceCandidate",
+      ]) {
+        try {
+          delete globalThis[name];
+        } catch {
+          /* non-configurable in some builds — the launch flags still apply */
+        }
+      }
+    });
 
     // Block unnecessary resource types to speed up render and reduce attack surface
     await page.setRequestInterception(true);
@@ -458,7 +488,14 @@ export default async (req) => {
     });
 
     // Extract the rendered HTML
-    const renderedHtml = await page.content();
+    // page.content() has no timeout of its own: a page that busy-loops after
+    // network idle would hang here until the platform killed the function,
+    // skipping the finally block and the failure report below.
+    const renderedHtml = await withTimeout(
+      page.content(),
+      CONTENT_TIMEOUT_MS,
+      "Timeout: page.content() did not return",
+    );
 
     // Size check — a failure exit like any other: persist it, or this class
     // of fault evaporates with Netlify's log retention.
@@ -478,34 +515,10 @@ export default async (req) => {
       });
     }
 
-    // Extract head section (same approach as server/utils/proxy.ts extractHead)
-    const headMatch = renderedHtml.match(/<head[^>]*>([\s\S]*?)<\/head>/i);
-    let head = headMatch ? headMatch[1] || "" : "";
-
-    // Strip scripts except JSON-LD
-    head = head.replace(
-      /<script(?![^>]*type\s*=\s*["']application\/ld\+json["'])[^>]*>[\s\S]*?<\/script>/gi,
-      "",
-    );
-
-    // Preserve <html> tag for lang attribute
-    const htmlTagMatch = renderedHtml.match(/<html[^>]*>/i);
-    if (htmlTagMatch) {
-      head = htmlTagMatch[0] + head;
-    }
-
-    // Extract body snippet (text-only, same as RT-03 fix)
-    const bodyMatch = renderedHtml.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
-    let bodySnippet = "";
-    if (bodyMatch) {
-      bodySnippet = (bodyMatch[1] || "")
-        .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, " ")
-        .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, " ")
-        .replace(/<[^>]*>/g, " ")
-        .replace(/\s+/g, " ")
-        .trim()
-        .substring(0, 1024);
-    }
+    // Same linear-time extractors as the Nitro proxy: scripts stripped
+    // (JSON-LD kept), <html> tag preserved for lang, body as text only.
+    const head = extractHead(renderedHtml);
+    const bodySnippet = extractBodySnippet(renderedHtml);
 
     const timing = Date.now() - startTime;
 

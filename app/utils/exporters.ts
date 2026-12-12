@@ -15,6 +15,47 @@ import type {
   MetaScore,
   AiReadinessResult,
 } from "#shared/types";
+import { sliceElement } from "#shared/html-extract.mjs";
+
+/**
+ * Escapes one page-derived value for use in Markdown prose or a table cell.
+ * Meta tag values are attacker-controlled; unescaped, a title such as
+ * `x | <img src=//evil/t.png> [Sign in](https://evil)` renders as live
+ * markup wherever the user pastes the report (issue trackers, wikis).
+ * Line breaks collapse to a space so a value can never start a new block.
+ */
+export function mdEscape(value: string): string {
+  return value
+    .replace(/[\r\n\t\u2028\u2029]+/g, " ")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/[\\`*_{}[\]()#+!|~@]/g, "\\$&");
+}
+
+/** mdEscape applied to every string leaf of a value (objects and arrays). */
+function mdEscapeDeep<T>(value: T): T {
+  if (typeof value === "string") return mdEscape(value) as unknown as T;
+  if (Array.isArray(value)) return value.map(mdEscapeDeep) as unknown as T;
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) out[k] = mdEscapeDeep(v);
+    return out as T;
+  }
+  return value;
+}
+
+/**
+ * A code fence longer than any backtick run inside `content`, so untrusted
+ * content cannot close the fence early and continue as live Markdown.
+ */
+export function mdFence(content: string): string {
+  let longest = 0;
+  for (const run of content.match(/`+/g) ?? []) {
+    if (run.length > longest) longest = run.length;
+  }
+  return "`".repeat(Math.max(3, longest + 1));
+}
 
 /**
  * Everything the builders need, captured from page state at export time.
@@ -27,6 +68,8 @@ export interface ExportSnapshot {
   aiResult: AiReadinessResult | null;
   /** The analyzed HTML source, as returned by extractHeadSection. */
   originalHtml: string;
+  /** URL the HTML was fetched from; null/absent when it was pasted. */
+  sourceUrl?: string | null;
 }
 
 /** Maps a diagnostic status to the emoji used across the reports. */
@@ -38,9 +81,11 @@ const statusEmoji = (status: string) =>
  * Falls back to the trimmed input if no head tag (e.g. meta-only paste).
  */
 export function extractHeadSection(html: string): string {
-  const headMatch = html.match(/<head[^>]*>([\s\S]*?)<\/head>/i);
-  if (headMatch) {
-    return headMatch[0];
+  // Linear-time slice — the regex this replaced was quadratic on pasted
+  // HTML with many "<head" openers and no closer (a frozen tab).
+  const head = sliceElement(html, "head");
+  if (head) {
+    return head.outer;
   }
   // If no head tags, return the whole input (might be just meta tags)
   return html.trim();
@@ -65,8 +110,8 @@ export function buildExportData(snap: ExportSnapshot) {
       version: "1.0.0",
       exportedAt: timestamp,
       toolUrl: "https://metapeek.icjia.app",
-      sourceType: "html_paste", // Will be 'url_fetch' in Phase 2
-      sourceUrl: null, // Will contain URL in Phase 2
+      sourceType: snap.sourceUrl ? "url_fetch" : "html_paste",
+      sourceUrl: snap.sourceUrl ?? null,
     },
     originalHtml: originalHtml,
     score: score
@@ -236,18 +281,24 @@ export type ExportData = Exclude<ReturnType<typeof buildExportData>, null>;
  * @returns Markdown string or null if no analysis
  */
 export function buildMarkdownReport(snap: ExportSnapshot): string | null {
-  const data = buildExportData(snap);
-  if (!data) return null;
+  const rawData = buildExportData(snap);
+  if (!rawData) return null;
 
-  const tags = snap.tags!;
-  const diag = snap.diagnostics!;
+  // Everything derived from the analyzed page is untrusted. `raw` keeps the
+  // original values for length counts and fenced code blocks; every value
+  // interpolated into prose or a table goes through the escaped copies.
+  const raw = snap.tags!;
+  const data = mdEscapeDeep(rawData);
+  const tags = mdEscapeDeep(raw);
+  const diag = mdEscapeDeep(snap.diagnostics!);
   const originalHtml = snap.originalHtml;
+  const htmlFence = mdFence(originalHtml);
 
   let md = `# MetaPeek Analysis Results
 
 **Exported:** ${new Date().toLocaleString()}
 **Tool:** MetaPeek by ICJIA (https://metapeek.icjia.app)
-**Source:** HTML paste (URL fetch coming in Phase 2)
+**Source:** ${data.exportInfo.sourceUrl ? `URL fetch — ${data.exportInfo.sourceUrl}` : "HTML paste"}
 
 ---
 
@@ -324,9 +375,9 @@ Open Graph tags and images are weighted most heavily because they directly contr
 | Tag | Value |
 |-----|-------|
 | Title | ${tags.title || "(not set)"} |
-| Title Length | ${tags.title?.length || 0}/60 characters |
+| Title Length | ${raw.title?.length || 0}/60 characters |
 | Description | ${tags.description || "(not set)"} |
-| Description Length | ${tags.description?.length || 0}/160 characters |
+| Description Length | ${raw.description?.length || 0}/160 characters |
 | Canonical URL | ${tags.canonical || "(not set)"} |
 | Robots | ${tags.robots || "(not set)"} |
 ${tags.author ? `| Author | ${tags.author} |` : ""}
@@ -427,21 +478,23 @@ ${
   }
 
   // Add Structured Data if present
-  if (tags.structuredData?.length) {
+  if (raw.structuredData?.length) {
     md += `
 ---
 
 ## Structured Data (JSON-LD)
 
-Found ${tags.structuredData.length} schema(s):
+Found ${raw.structuredData.length} schema(s):
 
 `;
-    tags.structuredData.forEach((schema, i) => {
-      md += `### Schema ${i + 1}: ${schema["@type"] || "Unknown"}
+    raw.structuredData.forEach((schema, i) => {
+      const json = JSON.stringify(schema, null, 2);
+      const jsonFence = mdFence(json);
+      md += `### Schema ${i + 1}: ${mdEscape(String(schema["@type"] || "Unknown"))}
 
-\`\`\`json
-${JSON.stringify(schema, null, 2)}
-\`\`\`
+${jsonFence}json
+${json}
+${jsonFence}
 
 `;
     });
@@ -489,7 +542,7 @@ ${JSON.stringify(schema, null, 2)}
 
   // Add AI Readiness section if available
   if (snap.aiResult) {
-    const ai = snap.aiResult;
+    const ai = mdEscapeDeep(snap.aiResult);
     const verdictLabel =
       ai.verdict === "ready"
         ? "AI Ready"
@@ -537,9 +590,9 @@ ${ai.checks.map((c) => `| ${c.label} | ${aiStatusEmoji(c.status)} | ${c.message}
 
 The following HTML was analyzed:
 
-\`\`\`html
+${htmlFence}html
 ${originalHtml}
-\`\`\`
+${htmlFence}
 
 ---
 

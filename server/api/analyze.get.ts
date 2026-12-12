@@ -116,8 +116,22 @@ export default defineEventHandler(async (event) => {
     // same way it fails in the CLI. Probe errors leave imageAnalysis
     // undefined — unknown never penalizes.
     let imageAnalysis: ImageAnalysisResult | undefined;
-    const ogImage = meta.og.image;
-    if (ogImage?.startsWith("http://") || ogImage?.startsWith("https://")) {
+    // Resolved against the final URL: a relative og:image ("/card.png") is
+    // invalid per the Open Graph spec, but several platforms resolve it
+    // anyway, so reachability is still worth knowing. Anything that does not
+    // resolve to http(s) (data:, javascript:, garbage) is simply not probed.
+    let ogImage: string | undefined;
+    if (meta.og.image) {
+      try {
+        const resolved = new URL(meta.og.image, result.finalUrl);
+        if (resolved.protocol === "http:" || resolved.protocol === "https:") {
+          ogImage = resolved.href;
+        }
+      } catch {
+        ogImage = undefined;
+      }
+    }
+    if (ogImage) {
       const probe = await probeImageUrl(ogImage);
       if (probe.reachable !== undefined) {
         imageAnalysis = {
@@ -150,17 +164,30 @@ export default defineEventHandler(async (event) => {
 
     // Serve repeat checks of the same URL from the Netlify CDN instead of
     // invoking the function again. Keyed on the `url` query param.
-    setResponseHeader(
-      event,
-      "Netlify-CDN-Cache-Control",
-      "public, s-maxage=60",
-    );
-    setResponseHeader(event, "Netlify-Vary", "query=url");
+    //
+    // Never in private mode (METAPEEK_API_KEY set): the CDN answers before
+    // this handler runs, so a cached copy would be served to callers with no
+    // bearer token at all for the next 60 seconds.
+    if (!API_KEY) {
+      setResponseHeader(
+        event,
+        "Netlify-CDN-Cache-Control",
+        "public, s-maxage=60",
+      );
+      setResponseHeader(event, "Netlify-Vary", "query=url");
+    } else {
+      setResponseHeader(event, "Cache-Control", "private, no-store");
+    }
 
     return {
       ok: true,
       url,
       finalUrl: result.finalUrl,
+      // The target's own HTTP status. A 403/404/5xx body is still parsed and
+      // scored (that is what a crawler would see), but callers must be able
+      // to tell an error page or bot challenge from the real page.
+      statusCode: result.statusCode,
+      redirectChain: result.redirectChain,
       analyzedAt: new Date().toISOString(),
       timing: result.timing,
       meta,

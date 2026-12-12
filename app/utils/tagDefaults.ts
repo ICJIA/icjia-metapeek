@@ -32,7 +32,7 @@ export function generateDefaultTags(tags: MetaTags, sourceUrl?: string): string 
   // Open Graph tags
   lines.push('')
   lines.push('<!-- Open Graph / Facebook -->')
-  lines.push(`<meta property="og:type" content="${tags.og.type || 'website'}">`)
+  lines.push(`<meta property="og:type" content="${escapeHtml(tags.og.type || 'website')}">`)
   
   if (tags.og.url || sourceUrl) {
     lines.push(`<meta property="og:url" content="${escapeHtml(tags.og.url || sourceUrl || '')}">`)
@@ -55,7 +55,7 @@ export function generateDefaultTags(tags: MetaTags, sourceUrl?: string): string 
   // Twitter Card tags
   lines.push('')
   lines.push('<!-- Twitter -->')
-  lines.push(`<meta name="twitter:card" content="${tags.twitter.card || 'summary_large_image'}">`)
+  lines.push(`<meta name="twitter:card" content="${escapeHtml(tags.twitter.card || 'summary_large_image')}">`)
   
   if (tags.twitter.site) {
     lines.push(`<meta name="twitter:site" content="${escapeHtml(tags.twitter.site)}">`)

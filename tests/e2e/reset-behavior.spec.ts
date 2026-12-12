@@ -13,7 +13,9 @@
 
 import { test, expect } from "@playwright/test";
 
-const RESET_BUTTON = 'button[aria-label="Clear everything and start a new analysis"]';
+// The accessible name starts with the visible label (WCAG 2.5.3 Label in
+// Name), so match on the stable suffix.
+const RESET_BUTTON = 'button[aria-label$="clear everything and start a new analysis"]';
 
 test("reset during an in-flight fetch does not resurrect results", async ({ page }) => {
   // A proxy response slow enough to click through, controlled entirely locally.

@@ -52,7 +52,43 @@
 const SENSITIVE_PARAMS = new Set([
   "token", "key", "apikey", "api_key", "secret", "password", "pass", "pwd",
   "auth", "authorization", "session", "sid", "jwt", "bearer", "oauth",
+  "code", "sig", "state",
 ]);
+
+/**
+ * Names that merely *contain* a credential word are redacted too: an exact
+ * list misses access_token, id_token, client_secret, X-Amz-Signature,
+ * api-key, sessionid and every vendor variant not yet thought of.
+ */
+const SENSITIVE_PARAM_PATTERN =
+  /token|secret|signature|passw|credential|session|apikey|api[-_]key|auth|jwt/i;
+
+/**
+ * Makes a string safe to store and to print: drops C0/C1 control characters
+ * (NUL included) and lone surrogates.
+ *
+ * This is a correctness requirement, not tidiness. Postgres cannot store
+ * U+0000 in text/jsonb and rejects the whole statement, so one NUL in an
+ * attacker-supplied URL used to make the rate-limit RPC fail — and the
+ * limiter then fell back to the per-instance memory store: no durable
+ * counters, no global daily budget, no request_log row. The same bytes also
+ * silently dropped error_log rows, and ESC sequences in a stored path or
+ * user agent would later drive the operator's terminal in ./logs.sh.
+ *
+ * @param {unknown} value
+ * @param {number} [cap] - maximum length in UTF-16 code units
+ * @returns {string | undefined} undefined for non-strings and empty results
+ */
+export function cleanText(value, cap) {
+  if (typeof value !== "string") return undefined;
+  let s = value.replace(
+    // eslint-disable-next-line no-control-regex
+    /[\u0000-\u001f\u007f-\u009f]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g,
+    "",
+  );
+  if (typeof cap === "number" && s.length > cap) s = s.slice(0, cap);
+  return s.length > 0 ? s : undefined;
+}
 
 /**
  * Redacts sensitive query-param values in a URL. Unparseable input is
@@ -68,8 +104,14 @@ export function redactUrlSecrets(url) {
     // any of it, not even the username.
     parsed.username = "";
     parsed.password = "";
-    for (const [key] of parsed.searchParams) {
-      if (SENSITIVE_PARAMS.has(key.toLowerCase())) {
+    // The fragment never reaches a server, but OAuth implicit flows put
+    // access tokens there (#access_token=…) — it has no diagnostic value.
+    parsed.hash = "";
+    for (const key of new Set(parsed.searchParams.keys())) {
+      if (
+        SENSITIVE_PARAMS.has(key.toLowerCase()) ||
+        SENSITIVE_PARAM_PATTERN.test(key)
+      ) {
         parsed.searchParams.set(key, "[REDACTED]");
       }
     }
@@ -140,7 +182,16 @@ function toRow(entry) {
     if (typeof value === "string" && value.length > 0) {
       if (key === "target_url") value = redactUrlSecrets(value);
       if (key === "error" || key === "stack") value = redactUrlsInText(value);
-      row[key] = value.length > cap ? value.slice(0, cap) : value;
+      // Stack traces are the one multi-line field; keep their line breaks.
+      const cleaned =
+        key === "stack"
+          ? value
+              .split("\n")
+              .map((line) => cleanText(line) ?? "")
+              .join("\n")
+              .slice(0, cap)
+          : cleanText(value, cap);
+      if (cleaned) row[key] = cleaned;
     }
   }
   return row;

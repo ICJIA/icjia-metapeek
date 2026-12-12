@@ -3,8 +3,8 @@ import vue from "@vitejs/plugin-vue";
 import { resolve } from "path";
 
 export default defineConfig({
-  // Two Vite majors are installed: vitest 3.2 brings Vite 7, while Nuxt 4.5
-  // (and the hoisted @vitejs/plugin-vue it owns) is built on Vite 8. The
+  // Two Vite identities can be installed side by side (vitest's and the one
+  // Nuxt and the hoisted @vitejs/plugin-vue are built on). The
   // plugin is structurally fine in both — tests run green — but TypeScript
   // sees two distinct Plugin identities and rejects the assignment. The cast
   // reconciles the identities only; drop it once vitest and Nuxt agree on a
@@ -12,9 +12,9 @@ export default defineConfig({
   plugins: [vue() as Plugin],
   resolve: {
     alias: {
-      "~": resolve(__dirname, "./app"),
-      "@": resolve(__dirname, "./app"),
-      "#shared": resolve(__dirname, "./shared"),
+      "~": resolve(import.meta.dirname, "./app"),
+      "@": resolve(import.meta.dirname, "./app"),
+      "#shared": resolve(import.meta.dirname, "./shared"),
     },
   },
   test: {

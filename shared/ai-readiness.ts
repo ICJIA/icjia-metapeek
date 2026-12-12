@@ -278,22 +278,37 @@ function checkCanonical(tags: MetaTags): AiReadinessCheck {
   };
 }
 
+/** A well-formed BCP 47 language tag: "en", "en-US", "zh-Hant-TW". */
+const BCP47_TAG = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$/;
+
 function checkLanguage(tags: MetaTags): AiReadinessCheck {
   const id = "language";
   const label = "Language Declaration";
 
   if (tags.htmlLang || tags.language) {
-    const detail = tags.htmlLang
-      ? `<html lang="${tags.htmlLang}">`
-      : `<meta name="language" content="${tags.language}">`;
+    // These strings are copied verbatim into the "Copy for AI assistant"
+    // handoff. A lang attribute is attacker-controlled free text, so only a
+    // well-formed BCP 47 tag is ever echoed — anything else could smuggle
+    // instructions into the prompt the user pastes into an LLM.
+    const lang =
+      tags.htmlLang && BCP47_TAG.test(tags.htmlLang) ? tags.htmlLang : null;
+    if (tags.htmlLang && !lang) {
+      return {
+        id,
+        label,
+        status: "warn",
+        message: "The html lang attribute is present but is not a valid language tag.",
+        suggestion: 'Use a BCP 47 language tag, e.g. <html lang="en"> or <html lang="en-US">.',
+      };
+    }
     return {
       id,
       label,
       status: "pass",
-      message: tags.htmlLang
-        ? `Language declared via html lang="${tags.htmlLang}".`
+      message: lang
+        ? `Language declared via html lang="${lang}".`
         : "Language declared via meta tag.",
-      detail,
+      detail: lang ? `<html lang="${lang}">` : '<meta name="language">',
     };
   }
 

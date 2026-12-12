@@ -137,6 +137,12 @@ export async function pinnedFetch(
     maxBytes: number;
     resolvedAddresses: ResolvedAddresses;
     /**
+     * Aborts the whole exchange — connect, headers and body — when it fires.
+     * headersTimeout/bodyTimeout are idle timers per phase; only a signal can
+     * bound total wall-clock time against a server that drips bytes.
+     */
+    signal?: AbortSignal;
+    /**
      * Called once the response headers are in, before the body is streamed.
      * Return "discard" to drop the body and get back data: "" (redirects —
      * only the Location header matters). Throw to abort the fetch without
@@ -160,6 +166,7 @@ export async function pinnedFetch(
       dispatcher,
       headersTimeout: options.timeout,
       bodyTimeout: options.timeout,
+      signal: options.signal,
     });
 
     // Wrap headers in a Map-like interface for compatibility
@@ -242,6 +249,13 @@ export async function fetchWithRedirects(
   const startTime = Date.now();
   const redirectChain: Array<{ status: number; from: string; to: string }> = [];
 
+  // One wall-clock budget for the whole chain (every hop, headers and body).
+  // Without it the per-phase timeouts compound: 1 + maxRedirects hops, each
+  // allowed fetchTimeoutMs to send headers and again between body chunks, so
+  // a slow-drip target could hold the function open until the platform
+  // killed it — an unlogged 502 instead of a clean 504.
+  const deadline = AbortSignal.timeout(metapeekConfig.proxy.totalTimeoutMs);
+
   // Decides from the headers alone whether the body is worth downloading:
   // redirect bodies are discarded (only Location matters), and non-HTML
   // content types are rejected before their potentially-5MB body streams in
@@ -277,6 +291,7 @@ export async function fetchWithRedirects(
       timeout: metapeekConfig.proxy.fetchTimeoutMs,
       maxBytes: metapeekConfig.proxy.maxResponseBytes,
       resolvedAddresses: currentAddresses,
+      signal: deadline,
       onHeaders,
     });
 
@@ -324,6 +339,7 @@ export async function fetchWithRedirects(
         timeout: metapeekConfig.proxy.fetchTimeoutMs,
         maxBytes: metapeekConfig.proxy.maxResponseBytes,
         resolvedAddresses: currentAddresses,
+        signal: deadline,
         onHeaders,
       });
 
@@ -373,10 +389,19 @@ export async function fetchWithRedirects(
     }
 
     // Handle fetch timeout
-    if (err.name === "AbortError" || errMessage.includes("timeout")) {
+    if (
+      deadline.aborted ||
+      err.name === "AbortError" ||
+      err.name === "TimeoutError" ||
+      errMessage.toLowerCase().includes("timeout")
+    ) {
+      const seconds =
+        (deadline.aborted
+          ? metapeekConfig.proxy.totalTimeoutMs
+          : metapeekConfig.proxy.fetchTimeoutMs) / 1000;
       throw createError({
         statusCode: 504,
-        message: `Request timed out after ${metapeekConfig.proxy.fetchTimeoutMs / 1000} seconds. The target site did not respond in time.`,
+        message: `Request timed out after ${seconds} seconds. The target site did not respond in time.`,
       });
     }
 
@@ -451,6 +476,8 @@ export async function probeImageUrl(imageUrl: string): Promise<ImageProbeResult>
     }
 
     const dispatcher = createPinnedDispatcher(validation.resolvedAddresses!);
+    // One wall-clock budget for HEAD and its GET fallback together.
+    const deadline = AbortSignal.timeout(IMAGE_PROBE_TIMEOUT_MS);
     try {
       const attempt = async (method: "HEAD" | "GET") => {
         const { statusCode, headers, body } = await request(imageUrl, {
@@ -462,6 +489,7 @@ export async function probeImageUrl(imageUrl: string): Promise<ImageProbeResult>
           dispatcher,
           headersTimeout: IMAGE_PROBE_TIMEOUT_MS,
           bodyTimeout: IMAGE_PROBE_TIMEOUT_MS,
+          signal: deadline,
         });
         await discardBody(body);
         const rawType = headers["content-type"];
@@ -487,5 +515,77 @@ export async function probeImageUrl(imageUrl: string): Promise<ImageProbeResult>
     }
   } catch {
     return {};
+  }
+}
+
+/**
+ * Fetches a small text file (robots.txt, llms.txt), following redirects.
+ *
+ * Every hop is re-validated against the SSRF rules and pinned to its own
+ * validated addresses, exactly like fetchWithRedirects. Following matters:
+ * apex → www and http → https redirects are the norm, and a 301 on
+ * /robots.txt used to be reported as "no robots.txt" (crawlers follow it).
+ *
+ * Two limits keep this from being a general-purpose content proxy:
+ * redirects must stay on the same site (the host with any leading "www."
+ * removed — exactly the apex ↔ www case this exists for), and the final
+ * response must be textual. Without them, a site whose /robots.txt 302s to
+ * any public URL could read 100 KB of that URL back through MetaPeek.
+ *
+ * Soft-fails: any error, non-2xx final status, or blocked hop returns null.
+ *
+ * @param url - Absolute URL of the text file
+ * @param resolvedAddresses - Validated addresses for the URL's host
+ */
+export async function fetchTextFollowingRedirects(
+  url: string,
+  resolvedAddresses: ResolvedAddresses,
+  options: { timeoutMs: number; maxBytes: number; maxRedirects?: number },
+): Promise<string | null> {
+  const maxRedirects = options.maxRedirects ?? 3;
+  const deadline = AbortSignal.timeout(options.timeoutMs);
+  const siteOf = (u: string) =>
+    new URL(u).hostname.toLowerCase().replace(/^www\./, "");
+  try {
+    const site = siteOf(url);
+    let currentUrl = url;
+    let addresses = resolvedAddresses;
+    for (let hop = 0; hop <= maxRedirects; hop++) {
+      const response = await pinnedFetch(currentUrl, {
+        headers: { "User-Agent": metapeekConfig.proxy.userAgent },
+        timeout: options.timeoutMs,
+        maxBytes: options.maxBytes,
+        resolvedAddresses: addresses,
+        signal: deadline,
+        onHeaders: (status, headers) => {
+          if (status >= 300 && status < 400) return "discard";
+          const type = (headers.get("content-type") || "").toLowerCase();
+          // Absent is tolerated (misconfigured servers); anything declared
+          // must be text. Throwing skips the body download entirely.
+          if (type && !type.startsWith("text/")) {
+            throw new Error(`not a text file: ${type}`);
+          }
+          return "read";
+        },
+      });
+
+      if (response.status >= 300 && response.status < 400) {
+        const location = response.headers.get("location");
+        if (!location) return null;
+        const nextUrl = new URL(location, currentUrl).href;
+        if (siteOf(nextUrl) !== site) return null; // off-site redirect
+        const validation = await validateUrl(nextUrl);
+        if (!validation.ok) return null;
+        currentUrl = nextUrl;
+        addresses = validation.resolvedAddresses!;
+        continue;
+      }
+
+      if (response.status < 200 || response.status >= 300) return null;
+      return response.data;
+    }
+    return null; // redirect limit exhausted
+  } catch {
+    return null;
   }
 }

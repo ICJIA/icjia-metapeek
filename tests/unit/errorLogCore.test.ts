@@ -195,3 +195,27 @@ describe("classifyBlockReason", () => {
     expect(classifyBlockReason(undefined)).toBe("security");
   });
 });
+
+describe("redaction and text hygiene added in 0.19.0", () => {
+  it("redacts credential-bearing params by pattern, not just an exact list", async () => {
+    const { redactUrlSecrets } = await import("#shared/error-log-core.mjs");
+    const out = redactUrlSecrets(
+      "https://example.com/cb?access_token=A&id_token=B&client_secret=C&X-Amz-Signature=D&api-key=E&code=F&sig=G&page=2#access_token=H",
+    );
+    for (const secret of ["=A", "=B", "=C", "=D", "=E", "=F", "=G", "=H"]) {
+      expect(out).not.toContain(secret);
+    }
+    expect(out).toContain("page=2");
+    expect(out).not.toContain("#");
+  });
+
+  it("cleanText drops control characters and lone surrogates, keeps real text", async () => {
+    const { cleanText } = await import("#shared/error-log-core.mjs");
+    expect(cleanText("a\u0000b\u001b[31mc\u009bd")).toBe("ab[31mcd");
+    expect(cleanText("x\ud800y")).toBe("xy");
+    expect(cleanText("emoji 😀 ok")).toBe("emoji 😀 ok");
+    expect(cleanText("abcdef", 3)).toBe("abc");
+    expect(cleanText("\u0000")).toBeUndefined();
+    expect(cleanText(42)).toBeUndefined();
+  });
+});

@@ -312,11 +312,75 @@ describe("checkRateLimit (orchestrator)", () => {
     const log = JSON.parse(fetchImpl.mock.calls[0]![1].body).p_log;
     expect(log.tier).toBe("trusted");
     expect(log.target_host).toBe("r3.illinois.gov");
-    expect(log.target_url).toBe("https://R3.Illinois.GOV/page");
+    // Stored in redacted, normalized form (see the redaction tests below).
+    expect(log.target_url).toBe("https://r3.illinois.gov/page");
     expect(log.path).toBe("/api/analyze");
     expect(log.user_agent).toBe("curl/8");
     expect(log.ip_hash).toMatch(/^[0-9a-f]{16}$/);
     expect(log.ip_hash).not.toContain("203");
+  });
+
+  const okResponse = () =>
+    new Response(JSON.stringify({ allowed: true, violated_key: null, retry_after: 0 }), {
+      status: 200,
+    });
+
+  it("never sends characters Postgres rejects, or target-site credentials, in the log row", async () => {
+    const fetchImpl = vi.fn().mockResolvedValue(okResponse());
+    await checkRateLimit({
+      ip: "203.0.113.7",
+      // NUL + ESC in the URL, basic-auth userinfo, a token, and a fragment.
+      targetUrl: "https://user:pw@example.com/a\u0000b\u001b[2J?access_token=SECRET&q=1#id_token=ALSO",
+      config: LIMITS,
+      scope: "api",
+      env,
+      fetchImpl,
+      memoryStore: createMemoryStore(),
+      logMeta: { path: "/api/x\u001b[2J\u0000", userAgent: "ua\u0000\ud800tail" },
+    });
+    const raw = fetchImpl.mock.calls[0]![1].body as string;
+    expect(raw).not.toContain("\\u0000");
+    expect(raw).not.toContain("\\u001b");
+    expect(raw).not.toContain("\\ud800");
+    const log = JSON.parse(raw).p_log;
+    expect(log.target_url).not.toContain("SECRET");
+    expect(log.target_url).not.toContain("ALSO");
+    expect(log.target_url).not.toContain("user:pw");
+    expect(log.target_url).toContain("q=1");
+    expect(log.path).toBe("/api/x[2J");
+    expect(log.user_agent).toBe("uatail");
+  });
+
+  it("retries without the log row when the store rejects the request (4xx) — never fails open", async () => {
+    const log = vi.fn();
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(new Response("bad jsonb", { status: 400 }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ allowed: false, violated_key: "g:d", retry_after: 60 }), {
+          status: 200,
+        }),
+      );
+    const verdict = await checkRateLimit({
+      ip: "203.0.113.7",
+      targetUrl: "https://example.com",
+      config: LIMITS,
+      scope: "api",
+      env,
+      fetchImpl,
+      memoryStore: createMemoryStore(),
+      log,
+      logMeta: { path: "/api/analyze" },
+    });
+    // The durable store still decided — including the global daily budget.
+    expect(verdict.source).toBe("supabase");
+    expect(verdict.allowed).toBe(false);
+    expect(verdict.violatedKey).toBe("g:d");
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(fetchImpl.mock.calls[1]![1].body).p_log).toBeNull();
+    expect(log).toHaveBeenCalledWith(
+      expect.objectContaining({ event: "rate_limit_log_rejected" }),
+    );
   });
 
   it("falls back to the memory store when Supabase errors (fail-open)", async () => {

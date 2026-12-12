@@ -13,10 +13,234 @@ scrutiny in every scan.
 
 | Date | Scan | Headline result |
 |------|------|-----------------|
+| [2026-12-12](#scan--2026-12-12--full-red-team--blue-team-audit-0190) | Full red team / blue team audit | 0 critical, 4 high, 5 medium, 12 low/info — **21 fixed in 0.19.0**, 10 residual items open or accepted. Stale unsandboxed Chromium; audit drift with the CI watchdog disabled; rate limiter failed open on a NUL byte; quadratic regexes and a parser memory blowup on hostile HTML |
 | [2026-08-24](#scan--2026-08-24--dependency-drift-sweep--proxy-hardening) | Dependency drift sweep + proxy hardening | 67 advisories (3 critical / 33 high) → **3 accepted, 0 actionable**; SPA renderer DNS-pinned; OG-image runtime removed; **found and fixed a 2-month-old production 502 on `/api/analyze`** (DR-08); CI audit added |
 | [2026-07-17](#scan--2026-07-17--rate-limiting-was-never-active-rt-10-realized) | RT-10 realized in production | Rate limiting was **never active**; app-level enforcement shipped in 0.15.0 |
 | [2026-05-26](#scan--2026-05-26--supply-chain-cves--header-baseline) | Supply-chain CVEs + header baseline | 3 CVEs pinned out, CSP/COOP/CORP/Permissions-Policy hardened, yarn → pnpm |
 | [2026-03-26](#scan--2026-03-26--full-red-team--blue-team-audit) | Full red team / blue team audit | 0 critical, 3 high, 5 medium, 4 low. Posture: **GOOD** |
+
+---
+
+## Scan — 2026-12-12 — Full red team / blue team audit (0.19.0)
+
+**Scope:** The whole repository — both fetchers (`server/utils/`, `netlify/functions/fetch-spa.mjs`),
+every API route, the rate limiter and its Supabase schema, logging and redaction, the HTML parser,
+the client (`app/`), report exporters, the bash CLI, `logs.sh`, CI workflows, the dependency tree,
+and the live Supabase project's grants and functions.
+**Method:** A first-pass code review, then two independent red-team reviews run in parallel (server +
+data layer; client + CLI + CI), each told what was already known so they would look past it. Claims
+were reproduced before being accepted: hostile inputs were timed against the real code, the parser
+blowup was measured against the installed cheerio, Chromium's resolver rules and WebRTC behaviour were
+tested against a local Chrome 158 with loopback listeners, Postgres's handling of `\u0000` was
+confirmed against the project database, and grants were read from `pg_proc` / `information_schema`.
+**Result:** 0 critical. **4 high, 5 medium, 12 low/info — 21 findings fixed in 0.19.0**; 10 residual
+items are open or accepted and listed below. 345 unit/security/integration tests and 8 Playwright
+end-to-end tests pass; lint, typecheck and the production build are clean;
+`pnpm audit --prod --audit-level high` exits clean.
+
+**Not verified:** the SPA renderer cannot be run on macOS (the Chromium pack is a Linux/Lambda binary).
+RB-01 and RB-10 were bundled and unit-tested but **must be exercised on a Deploy Preview** before
+production. The WebRTC test used desktop Chrome 158, not the `chrome-headless-shell` build Lambda runs.
+
+### Findings fixed
+
+| ID | Severity | Finding | Fix |
+|----|----------|---------|-----|
+| RB-01 | High | SPA renderer ran Chromium 143 (Jan 2026), 15 releases behind, with `--no-sandbox`, on attacker-chosen pages | Chromium 158; a test now fails if the wrapper and binary pack versions drift |
+| RB-02 | High | Dependency audit had drifted to 4 critical / 74 high, and the weekly CI audit had been auto-disabled by GitHub | Tree updated; workflow re-enabled; 20 stale Dependabot PRs superseded |
+| RB-03 | High | One NUL byte in the target URL made the rate limiter fail open — no durable counters, no global budget, no log row | Log payload sanitized; a rejected log row is retried without it instead of failing open; control characters rejected in URLs |
+| RB-04 | High | Quadratic regexes in `<head>`/body extraction: a 5 MB hostile page cost minutes of CPU per request (and froze the browser tab in paste mode) | Linear-time extractors in `shared/html-extract.mjs`, shared by server, renderer and client |
+| RB-05 | Medium | A 12 KB page expanded to a 1.2 GB DOM in the HTML parser | Parser switched to cheerio's htmlparser2 backend |
+| RB-06 | Medium | Two client IPs (one, for SPA) could exhaust the site-wide daily budget and turn the API off for everyone | No client may hold more than 25% of a global budget; enforced by test |
+| RB-07 | Medium | Markdown export interpolated page values raw — tracking images, spoofed links and fence-breaking in whatever the report was pasted into | Every page-derived value escaped; code fences sized to their content |
+| RB-08 | Medium | No overall fetch deadline; per-phase timeouts compounded across redirects | 15 s wall-clock budget for the chain; deadlines on the image probe and `page.content()` |
+| RB-09 | Medium | `request_log` stored raw target URLs (basic-auth, tokens) for 90 days; redaction matched exact names only | Redacted before storage; credential-like names matched by pattern; fragments dropped |
+| RB-10 | Low | WebRTC in the renderer sent UDP to arbitrary IP literals, bypassing the resolver rules | Non-proxied UDP disabled by flag; `RTCPeerConnection` removed from the page |
+| RB-11 | Low | Private-range blocklist missed CGNAT, benchmarking, NAT64, 6to4 and others; the renderer carried a weaker hand-copied IPv6 check | One classifier, `shared/ssrf-core.mjs`, used by both fetchers |
+| RB-12 | Low | `/api/ai-check` did not follow redirects (redirecting sites showed "no robots.txt") — and, once it did, could relay any public URL's content | Follows redirects with per-hop validation, same-site only, text content types only |
+| RB-13 | Low | In private mode (`METAPEEK_API_KEY`), CDN-cached `/api/analyze` responses were served without the key | No CDN caching when a key is configured |
+| RB-14 | Low | Text in `<html lang>` was copied verbatim into the "Copy for AI assistant" prompt | Only a well-formed BCP 47 tag is echoed |
+| RB-15 | Low | `null` (or any non-object) JSON-LD crashed analysis, rendering and export | Parser keeps plain objects only |
+| RB-16 | Low | Relative `og:image` / favicon URLs loaded against MetaPeek's own origin (e.g. `/api/analyze?url=…`, spending the viewer's quota) | Resolved against the analyzed page; `http(s)` only |
+| RB-17 | Low | URL-mode exports embedded whatever HTML had been pasted earlier | Exports carry the HTML that was analyzed, and its source URL |
+| RB-18 | Low | `logs.sh`: spreadsheet-formula and terminal-escape injection from logged fields; secret key visible in `ps`; no HTTPS check | Cells neutralized; key passed on stdin; non-HTTPS URLs refused |
+| RB-19 | Low | CLI allowed `100.64.0.0/10` (CGNAT/Tailscale); `--tests` could execute `./test/run.sh` from the current directory | `is_global` check; symlink resolved, cwd fallback removed |
+| RB-20 | Info | The JSON-LD exemption in script stripping matched `type=…` inside another attribute's value | Decided from the tokenized `type` attribute |
+| RB-21 | Info | CI actions pinned to mutable tags; `tagDefaults.ts` left two attributes unescaped; rate-limit schema existed only in the database | Actions pinned to commit SHAs; attributes escaped; schema recorded in `docs/migrations/` |
+
+### RB-01 — Renderer ran a stale, unsandboxed Chromium · **Fixed**
+
+`fetch-spa` renders any URL a visitor supplies. `@sparticuz/chromium-min` was pinned at 143.0.4
+(2 January 2026); by this scan upstream was at 158.0.1. Lambda cannot run Chromium's sandbox, so the
+package launches with `--no-sandbox`: a renderer exploit is code execution in the function process,
+whose environment holds `SUPABASE_SECRET_KEY`. Eleven months of publicly fixed browser bugs is the
+cheapest route to that there is.
+
+**Fix:** `@sparticuz/chromium-min` 158.0.1 and `puppeteer-core` 26, with the pack URL bumped to match.
+The 138+ API no longer exports `defaultViewport`/`headless`; the launch now sets both explicitly
+(`headless: "shell"`). `tests/security/fetchSpaPinning.test.ts` fails if the dependency version and
+the pack URL disagree. **Residual:** the service-role key is still in that process — see O-1.
+
+### RB-02 — Dependency drift, and a watchdog that had stopped · **Fixed**
+
+DR-06 (August) added a weekly `audit` workflow precisely so drift could not go unnoticed. It began
+failing on 14 September and failed every week after; with no commits to the repository GitHub then
+disabled the schedule for inactivity (last run 26 October). By this scan `pnpm audit --prod` reported
+**4 critical / 74 high**. Most were build-time tooling (`simple-git`, `shell-quote`, `cross-spawn`
+via `@nuxt/devtools`), but `undici` — the package that performs every outbound fetch — carried 7 highs.
+
+**Fix:** direct dependencies updated (Nuxt 4.7, Nuxt UI 4.13, Vue 3.5.47, undici 8.14, ESLint 10,
+Vitest 5, happy-dom 21); transitive packages refreshed; overrides added for `simple-git`,
+`@simple-git/argv-parser` and `@tiptap/core`. Overrides that used open-ended ranges (`>=`) were
+tightened to stay inside their major — the open range had let `brace-expansion@1` resolve to 5.x,
+whose export shape broke ESLint. Production is clean at `--audit-level high`; 5 moderates remain
+(O-9). `extract-zip` left the tree, so its CVE was removed from the ignore list. The workflow was
+re-enabled. All 20 open Dependabot PRs (February–April) are met or exceeded by the new lockfile and
+will close when it reaches `main`.
+
+**Lesson recorded:** a scheduled check that fails silently, then stops, is not a control. GitHub
+disables schedules after 60 days without repository activity — a quiet, stable project is exactly
+where that happens.
+
+**Two regressions the upgrade introduced, both caught only by the Playwright suite:**
+Nuxt 4.7 no longer reads a root-level `app.config.ts`, so the theme silently reverted to the default
+green primary (failing colour-contrast checks) — the file now lives in `app/`. And axe-core 4.14
+added the WCAG 2.5.3 *Label in Name* rule, which two buttons failed; both now include their visible
+text in their accessible name.
+
+### RB-03 — A NUL byte turned the rate limiter off · **Fixed**
+
+The limiter writes one `request_log` row through the same RPC that checks the counters, passing the
+raw target URL. Postgres cannot store `U+0000` in `text`/`jsonb` and rejects the whole statement
+(confirmed: `ERROR 22P05: unsupported Unicode escape sequence`). The store threw, and
+`checkRateLimit` did what it does for any store error — fell back to the per-instance memory store.
+So `GET /api/analyze?url=https://victim.example/%00` was limited only by a counter that resets on
+every cold start: the durable per-IP limits and the **global daily budget** — the control that caps
+Netlify spend — were never consulted, and no log row was written. The WHATWG URL parser drops the NUL,
+so the request itself then succeeded.
+
+**Fix, three layers:**
+1. `cleanText()` (`shared/error-log-core.mjs`) strips C0/C1 controls and lone surrogates from every
+   string sent to Supabase, by both the limiter and the error sink.
+2. If the store answers 4xx to a request that carried a log row, the limiter **retries without the
+   row** rather than failing open. A lost log line is acceptable; a lost limiter is not.
+3. `validateUrl` (both fetchers) rejects URLs containing control characters.
+
+### RB-04 — Quadratic regexes on hostile HTML · **Fixed**
+
+`extractHead` and `extractBodySnippet` used `/<head[^>]*>([\s\S]*?)<\/head>/i`,
+`/<script…>[\s\S]*?<\/script>/gi` and `/<[^>]*>/g`. Each rescans the remainder of the document from
+every opening when the closing counterpart never comes. Measured: 160 KB of `<` took 13.6 s; the
+response cap is 5 MB. One request therefore burned a full function timeout, leaving no log row
+(the synchronous loop starves the timeout handlers). The same regex in the client froze the tab on
+pasted HTML, and re-ran on every re-render.
+
+**Fix:** `shared/html-extract.mjs` — single forward passes built on `indexOf`, shared by the Nitro
+proxy, the renderer and the client exporters (three copies became one). Every 5 MB adversarial input
+now completes in under 200 ms; `tests/security/hostileHtml.test.ts` holds that line. It also stops
+`<header>` being mistaken for `<head>`.
+
+### RB-05 — 12 KB of HTML became a 1.2 GB DOM · **Fixed**
+
+cheerio's default backend, parse5, implements the HTML spec's "reconstruct the active formatting
+elements" step. `<p><b a0>…<b a999></p>` followed by a thousand `<p>x` re-creates all thousand `<b>`
+elements inside every later paragraph: 11.9 KB in, 1,001,000 elements and 1,267 MB of heap out
+(measured against the installed cheerio 1.2.0). On the server that is an out-of-memory kill; in the
+browser, a dead tab.
+
+**Fix:** `shared/parser.ts` parses with cheerio's htmlparser2 backend, a streaming tokenizer that
+never synthesizes elements. The same input now yields 600 elements in 3 ms. MetaPeek reads only
+attributes of `<meta>`/`<link>`/`<html>` and the text of `<title>`/`<h1>`/`<script>`, for which the
+two backends agree — the existing parser tests and the CLI-parity suite pass unchanged.
+
+### RB-06 — Two addresses could switch the service off · **Mitigated**
+
+The limit tier is chosen by the *target* URL, which the caller controls. The trusted tier allowed
+500 requests/day against a 1,000/day site-wide budget, and 60 SPA renders/day against a 50/day SPA
+budget. Requesting `illinois.gov` pages from two addresses — or one, for SPA — exhausted the budget
+and every other visitor received 503 for the rest of the window.
+
+**Fix:** trusted `perDay` 500 → 250, trusted SPA `perDay` 60 → 12, and an invariant test: no tier's
+daily allowance may exceed 25% of the matching global budget. **Residual (accepted, O-5):** four
+addresses still can. The global budget is a deliberate spend ceiling; trading some availability
+under attack for a hard cost cap is the intended design.
+
+### RB-07 — Markdown export injection · **Fixed**
+
+`buildMarkdownReport` interpolated titles, descriptions and diagnostic messages directly into prose
+and table cells, and wrapped the page source in a fixed three-backtick fence. A page titled
+`x | <img src=https://evil/t.png> [Sign in](https://evil)` rendered as a live tracking image and
+link wherever the user pasted the report; three backticks in the page head closed the fence and
+turned the rest into live Markdown. The HTML and JSON exports were already correctly escaped.
+
+**Fix:** `mdEscape` is applied to every string derived from the analyzed page; code fences are made
+longer than the longest backtick run in their content.
+
+### RB-08 — No wall-clock deadline · **Fixed**
+
+`headersTimeout` and `bodyTimeout` are idle timers per phase and per hop. With five redirects, a
+slow-drip target could keep a function alive until the platform killed it — an unlogged 502.
+
+**Fix:** one `AbortSignal.timeout(15 s)` shared by every hop of a fetch; the og:image probe's HEAD
+and GET fallback share a 5 s deadline; `page.content()` in the renderer is raced against a timer.
+DNS validation is still outside the signal (O-10).
+
+### RB-09 — Request log kept target-site credentials · **Fixed**
+
+`error_log` redacted target URLs; `request_log` — written on every request — did not, so
+`https://user:pass@host/?token=…` sat in the database for 90 days. The redaction list was also an
+exact-name set that missed `access_token`, `id_token`, `client_secret`, `X-Amz-Signature`, `api-key`
+and the `#fragment`.
+
+**Fix:** the limiter stores `redactUrlSecrets(targetUrl)`. Parameter names are also matched by
+pattern, and fragments are dropped. Rows written before 0.19.0 age out under the 90-day purge.
+
+### RB-10 through RB-21
+
+Each is described in full in the table above; the notable details:
+
+- **RB-10:** verified in Chrome 158 — with `MAP * ~NOTFOUND` in force, a STUN binding request still
+  reached a loopback UDP listener. HTTP redirects, `location=` and `fetch()` to IP literals did
+  **not** bypass the rules.
+- **RB-12:** the original bug was confirmed against production (`apple.com` → `robotsTxt: null`,
+  `www.apple.com` → the file). The client now also asks about the origin the page finally lives on.
+- **RB-16:** `<img src>` never executes `javascript:`, so this was quota abuse, not XSS.
+- **RB-18:** verified by running `logs.sh` against a stub `curl`: the key no longer appears in argv.
+
+### Residual risk — open or accepted
+
+| ID | Item | Status |
+|----|------|--------|
+| O-1 | `SUPABASE_SECRET_KEY` (service role) is in the renderer's environment. A Chromium escape still reads it. Give `fetch-spa` a dedicated Postgres role limited to `check_rate_limits` and `INSERT` on `error_log`. | **Open** — recommended next |
+| O-2 | The renderer blocks every hostname except the target, so apex→www redirects and SPAs that load bundles from a CDN host fail to render. Lifting it safely needs per-host validation and pinning. | **Open** (functional) |
+| O-3 | CLI: validates DNS, then `urlopen` resolves again (rebinding window, blind); newlines in page values can spoof output lines; sitemap mode has no URL cap. | **Open** — low |
+| O-4 | Denied requests still write `request_log` rows; a flood grows the table (indexed on `at`; 90-day purge). | **Accepted** |
+| O-5 | Four or more addresses can still exhaust the global daily budget (RB-06). | **Accepted** — spend ceiling by design |
+| O-6 | `/api/ai-check` writes no success/error log rows of its own (the limiter's `request_log` row still records it). | **Open** — low |
+| O-7 | Netlify environment-variable scopes were not checked. If the Supabase variables are production-only, Deploy Previews run on the memory-only limiter. | **To verify** |
+| O-8 | CSP keeps `'unsafe-inline'` and `img-src *` (RT-02, RT-08). | **Accepted** — unchanged |
+| O-9 | 5 moderate advisories remain in the production tree with no in-range fix (`css-what` via cheerio; `minimatch` via Nuxt tooling), plus `image-size` CVE-2025-71329/71330 on the ignore list. None is reachable with attacker input at runtime. | **Accepted** — re-review weekly via CI |
+| O-10 | DNS validation runs outside the fetch deadline; pathologically deep element nesting can still throw in `.text()` (caught → 500). | **Accepted** — low |
+
+### Blue team — what held under attack
+
+- **SSRF core:** `0x7f.1`, `2130706433`, `0177.0.0.1` and `127.0.0.1.` all normalize to `127.0.0.1` and
+  are blocked; undici re-parses with the same WHATWG parser, so there is no parser differential.
+- **DNS pinning and per-hop redirect validation:** correct in both fetchers.
+- **Chromium resolver rules:** IP-literal redirects, `location=` and `fetch()` produced zero hits on a
+  loopback listener. A hostname cannot inject a second rule (spaces are not legal in a WHATWG host).
+- **Rate-limit keying:** `/api/status` exemption cannot be widened by encoding, case or extra slashes;
+  IPv6 /64 bucketing behaves as documented; only the platform IP header is trusted.
+- **Database:** RLS on all three tables with no policies; `anon`/`authenticated` hold no table
+  privileges and no `EXECUTE`; `search_path` pinned on both `SECURITY DEFINER` functions; Supabase's
+  security advisor reports nothing actionable.
+- **Client:** no `v-html`, no attacker value reaching `href`/`window.open`/`location`; theme and tile
+  colours pass a strict allow-list; HTML and JSON exports correctly escaped; nothing sensitive in
+  browser storage; no attacker value rendered during SSR.
+- **Errors and logs:** no stack traces or internal messages reach clients in production; console
+  lines are `JSON.stringify`'d, so no log-line injection.
+- **CLI:** no command, `jq` or Python injection — arguments travel as argv into quoted heredocs.
+- **Secrets:** `.env` is ignored and has never been committed.
 
 ---
 

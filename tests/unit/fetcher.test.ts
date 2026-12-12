@@ -8,7 +8,11 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { fetchWithRedirects } from "../../server/utils/fetcher";
+import {
+  fetchWithRedirects,
+  fetchTextFollowingRedirects,
+} from "../../server/utils/fetcher";
+import { validateUrl } from "../../server/utils/proxy";
 
 const { requestMock } = vi.hoisted(() => ({ requestMock: vi.fn() }));
 
@@ -173,5 +177,162 @@ describe("fetchWithRedirects streaming discipline", () => {
     for (const s of [oversized.state, redirect.state, final.state]) {
       expect(s.destroyed).toBe(false);
     }
+  });
+});
+
+describe("fetchWithRedirects overall deadline", () => {
+  it("passes one abort signal to every hop so the chain shares a wall-clock budget", async () => {
+    requestMock
+      .mockResolvedValueOnce({
+        statusCode: 301,
+        headers: { location: "https://www.example.com/" },
+        body: makeBody([]).body,
+      })
+      .mockResolvedValueOnce({
+        statusCode: 200,
+        headers: { "content-type": "text/html" },
+        body: makeBody(["<html><head></head></html>"]).body,
+      });
+
+    await fetchWithRedirects("https://example.com/", ADDRESSES);
+
+    const first = requestMock.mock.calls[0]![1].signal;
+    const second = requestMock.mock.calls[1]![1].signal;
+    expect(first).toBeInstanceOf(AbortSignal);
+    expect(second).toBe(first);
+  });
+
+  it("maps an expired deadline to a 504, not a generic 502", async () => {
+    requestMock.mockRejectedValueOnce(
+      Object.assign(new Error("The operation was aborted due to timeout"), {
+        name: "TimeoutError",
+      }),
+    );
+    await expect(
+      fetchWithRedirects("https://example.com/", ADDRESSES),
+    ).rejects.toMatchObject({ statusCode: 504 });
+  });
+});
+
+describe("fetchTextFollowingRedirects", () => {
+  const OPTS = { timeoutMs: 5000, maxBytes: 102_400 };
+
+  it("follows an apex → www redirect to the real robots.txt", async () => {
+    requestMock
+      .mockResolvedValueOnce({
+        statusCode: 301,
+        headers: { location: "https://www.example.com/robots.txt" },
+        body: makeBody(["moved"]).body,
+      })
+      .mockResolvedValueOnce({
+        statusCode: 200,
+        headers: { "content-type": "text/plain" },
+        body: makeBody(["User-agent: *\nAllow: /"]).body,
+      });
+
+    const text = await fetchTextFollowingRedirects(
+      "https://example.com/robots.txt",
+      ADDRESSES,
+      OPTS,
+    );
+
+    expect(text).toBe("User-agent: *\nAllow: /");
+    expect(requestMock.mock.calls[1]![0]).toBe(
+      "https://www.example.com/robots.txt",
+    );
+  });
+
+  it("re-validates every hop and gives up when one is blocked", async () => {
+    requestMock.mockResolvedValueOnce({
+      statusCode: 302,
+      headers: { location: "https://www.example.com/robots.txt" },
+      body: makeBody([]).body,
+    });
+    vi.mocked(validateUrl).mockResolvedValueOnce({
+      ok: false,
+      reason: "Internal addresses are not allowed",
+    });
+
+    const text = await fetchTextFollowingRedirects(
+      "https://example.com/robots.txt",
+      ADDRESSES,
+      OPTS,
+    );
+
+    expect(text).toBeNull();
+    expect(requestMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses to follow a redirect to a different site", async () => {
+    requestMock.mockResolvedValueOnce({
+      statusCode: 302,
+      headers: { location: "https://other.example.net/secret.txt" },
+      body: makeBody([]).body,
+    });
+    const text = await fetchTextFollowingRedirects(
+      "https://example.com/robots.txt",
+      ADDRESSES,
+      OPTS,
+    );
+    expect(text).toBeNull();
+    expect(requestMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects a non-text response from its headers, without reading the body", async () => {
+    const { body, state } = makeBody(["%PDF-1.7"]);
+    requestMock.mockResolvedValueOnce({
+      statusCode: 200,
+      headers: { "content-type": "application/pdf" },
+      body,
+    });
+    expect(
+      await fetchTextFollowingRedirects(
+        "https://example.com/robots.txt",
+        ADDRESSES,
+        OPTS,
+      ),
+    ).toBeNull();
+    expect(state.read).toBe(false);
+  });
+
+  it("returns null for a 404 and for a redirect loop", async () => {
+    requestMock.mockResolvedValueOnce({
+      statusCode: 404,
+      headers: {},
+      body: makeBody(["nope"]).body,
+    });
+    expect(
+      await fetchTextFollowingRedirects(
+        "https://example.com/llms.txt",
+        ADDRESSES,
+        OPTS,
+      ),
+    ).toBeNull();
+
+    requestMock.mockReset();
+    requestMock.mockImplementation(async () => ({
+      statusCode: 302,
+      headers: { location: "https://example.com/robots.txt" },
+      body: makeBody([]).body,
+    }));
+    expect(
+      await fetchTextFollowingRedirects(
+        "https://example.com/robots.txt",
+        ADDRESSES,
+        OPTS,
+      ),
+    ).toBeNull();
+    expect(requestMock).toHaveBeenCalledTimes(4); // 1 + maxRedirects (3)
+  });
+
+  it("returns null instead of throwing on a network error", async () => {
+    requestMock.mockRejectedValueOnce(new Error("ECONNRESET"));
+    expect(
+      await fetchTextFollowingRedirects(
+        "https://example.com/robots.txt",
+        ADDRESSES,
+        OPTS,
+      ),
+    ).toBeNull();
   });
 });
