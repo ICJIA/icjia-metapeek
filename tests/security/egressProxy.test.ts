@@ -251,6 +251,21 @@ describe("startEgressProxy", () => {
     expect((await connectThrough(proxy.port, "example.com:443")).status).toContain("403");
   });
 
+  it("counts uploads against the same budget, so it cannot relay data out", async () => {
+    // An upstream that answers nothing: every byte counted here went UP.
+    const upstream = await startUpstream(() => Buffer.alloc(0));
+    const { proxy } = await startProxy(upstream.port, { maxBytes: 1024 });
+
+    const { status, socket } = await connectThrough(proxy.port, "example.com:443");
+    expect(status).toContain("200");
+    const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
+    socket.write(Buffer.alloc(4096, 0x62));
+    await closed;
+
+    expect(proxy.stats().bytes).toBeGreaterThan(1024);
+    expect((await connectThrough(proxy.port, "example.com:443")).status).toContain("403");
+  });
+
   it("reports a failed upstream connection as 502 rather than hanging", async () => {
     const { proxy } = await startProxy(1, {
       connectImpl: (() => {

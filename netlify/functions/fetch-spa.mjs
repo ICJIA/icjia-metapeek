@@ -27,7 +27,11 @@
 import chromium from "@sparticuz/chromium-min";
 import puppeteer from "puppeteer-core";
 import dns from "node:dns/promises";
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
+import { existsSync } from "node:fs";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   checkRateLimit,
   createMemoryStore,
@@ -50,7 +54,12 @@ import { extractHead, extractBodySnippet } from "../../shared/html-extract.mjs";
 const MAX_URL_LENGTH = 2048;
 const PAGE_TIMEOUT_MS = 12_000;
 const CONTENT_TIMEOUT_MS = 5_000;
+const DNS_TIMEOUT_MS = 4_000;
+const CLOSE_TIMEOUT_MS = 3_000;
 const MAX_RESPONSE_BYTES = 5_242_880; // 5MB
+// The platform refuses a response over 6 MB. <head> is measured in bytes,
+// not characters: 5M non-ASCII characters is far more than 5 MB.
+const MAX_HEAD_BYTES = 4_194_304;
 const RATE_LIMIT_WINDOW = 60;
 const RATE_LIMIT_MAX = 3;
 
@@ -62,10 +71,110 @@ const RATE_LIMIT_MAX = 3;
 // @sparticuz/chromium-min dependency version — tests/security/
 // fetchSpaPinning.test.ts fails the build if the two drift. This binary
 // renders attacker-chosen pages with --no-sandbox, so it must track
-// upstream: bump the dependency and this URL together, at least quarterly.
+// upstream: bump the dependency, this URL and the checksum together, at
+// least quarterly.
+//
+// The URL names a release tag, and a release asset can be replaced under
+// the same tag. The checksum is what pins the bytes: the pack is hashed
+// before anything is unpacked, and a mismatch stops the render. There is no
+// environment override — the function runs the binary this file names.
+// To update: download the new pack and run `shasum -a 256` on it.
 const CHROMIUM_PACK_URL =
-  process.env.CHROMIUM_PACK_URL ||
   "https://github.com/Sparticuz/chromium/releases/download/v158.0.1/chromium-v158.0.1-pack.x64.tar";
+export const CHROMIUM_PACK_SHA256 =
+  "7974ca7a4afb807d6f83dbceb7f1635cd5d06bdff656c26a13f2c71c98a55801";
+const CHROMIUM_PACK_MAX_BYTES = 200 * 1024 * 1024;
+const CHROMIUM_PACK_TIMEOUT_MS = 60_000;
+
+/**
+ * Lists the regular files in a tar archive held in memory. The pack is four
+ * flat `.br` files; anything else — a path, a link, an odd name — is refused
+ * rather than written to disk.
+ *
+ * @param {Buffer} tar
+ * @returns {Array<{ name: string, data: Buffer }>}
+ */
+export function readPackTar(tar) {
+  const files = [];
+  let offset = 0;
+  while (offset + 512 <= tar.length) {
+    const header = tar.subarray(offset, offset + 512);
+    if (header.every((byte) => byte === 0)) break;
+    const nameEnd = header.indexOf(0);
+    const name = header.subarray(0, nameEnd === -1 || nameEnd > 100 ? 100 : nameEnd).toString("latin1");
+    const size = Number.parseInt(header.subarray(124, 136).toString("latin1").replace(/[\0 ]/g, ""), 8);
+    const type = String.fromCharCode(header[156] || 48);
+    if (!Number.isInteger(size) || size < 0) throw new Error("Chromium pack: malformed tar header");
+    offset += 512;
+    if (offset + size > tar.length) throw new Error("Chromium pack: truncated tar");
+    if (type === "0") {
+      if (!/^[a-z0-9]+(\.[a-z0-9]+)*\.br$/.test(name)) {
+        throw new Error("Chromium pack: unexpected file name");
+      }
+      files.push({ name, data: tar.subarray(offset, offset + size) });
+    } else if (type !== "x" && type !== "g" && type !== "5") {
+      // Not a file, a directory or a pax header: links have no business here.
+      throw new Error("Chromium pack: unexpected entry type");
+    }
+    offset += Math.ceil(size / 512) * 512;
+  }
+  return files;
+}
+
+/**
+ * Path of the Chromium binary, downloading and verifying the pack on a cold
+ * start. A warm instance already has /tmp/chromium and skips all of it.
+ *
+ * @returns {Promise<string>}
+ */
+async function verifiedChromiumPath() {
+  const packDir = join(tmpdir(), "chromium-pack");
+  if (existsSync(join(tmpdir(), "chromium"))) return chromium.executablePath(packDir);
+
+  const response = await fetch(CHROMIUM_PACK_URL, {
+    signal: AbortSignal.timeout(CHROMIUM_PACK_TIMEOUT_MS),
+  });
+  if (!response.ok) throw new Error(`Chromium pack download failed: HTTP ${response.status}`);
+  const tar = Buffer.from(await response.arrayBuffer());
+  if (tar.length > CHROMIUM_PACK_MAX_BYTES) throw new Error("Chromium pack is larger than expected");
+  const digest = createHash("sha256").update(tar).digest("hex");
+  if (digest !== CHROMIUM_PACK_SHA256) {
+    throw new Error(`Chromium pack checksum mismatch: got ${digest}`);
+  }
+
+  await rm(packDir, { recursive: true, force: true });
+  await mkdir(packDir, { recursive: true });
+  for (const file of readPackTar(tar)) {
+    await writeFile(join(packDir, file.name), file.data);
+  }
+  return chromium.executablePath(packDir);
+}
+
+/**
+ * Flags @sparticuz/chromium turns on by default that MetaPeek must not run
+ * with. They exist for scraping your own site; this browser loads pages a
+ * stranger chose.
+ *
+ * - `--disable-web-security` switches off the same-origin policy. A page
+ *   could then call any public HTTPS API with any method and headers, read
+ *   the answer, and hand it back through the rendered <head> — an anonymous
+ *   read-write HTTP client at MetaPeek's address.
+ * - `--allow-running-insecure-content` lets an HTTPS page pull in plain HTTP.
+ * - `--disable-site-isolation-trials` weakens process isolation between sites.
+ */
+const UNSAFE_CHROMIUM_FLAGS = new Set([
+  "--disable-web-security",
+  "--allow-running-insecure-content",
+  "--disable-site-isolation-trials",
+]);
+
+/**
+ * @param {string[]} args - chromium.args
+ * @returns {string[]}
+ */
+export function hardenChromiumArgs(args) {
+  return args.filter((arg) => !UNSAFE_CHROMIUM_FLAGS.has(arg.split("=")[0]));
+}
 
 // Tiered limits come from shared/rate-limit-config.mjs — the same module
 // metapeek.config.ts uses, so the two contexts cannot drift. esbuild bundles
@@ -178,7 +287,7 @@ export async function validateHostForSpa(rawHostname) {
   let hasValid = false;
   const resolved = { ipv4: [], ipv6: [] };
   try {
-    const addrs4 = await dns.resolve4(hostname);
+    const addrs4 = await withTimeout(dns.resolve4(hostname), DNS_TIMEOUT_MS, "Timeout: DNS");
     hasValid = true;
     for (const addr of addrs4) {
       if (isPrivateIp(addr)) {
@@ -189,7 +298,7 @@ export async function validateHostForSpa(rawHostname) {
   } catch { /* may be IPv6-only */ }
 
   try {
-    const addrs6 = await dns.resolve6(hostname);
+    const addrs6 = await withTimeout(dns.resolve6(hostname), DNS_TIMEOUT_MS, "Timeout: DNS");
     hasValid = true;
     for (const addr of addrs6) {
       if (isPrivateIpv6(addr)) {
@@ -227,9 +336,9 @@ export function pickPinnedAddress(resolved) {
  * - `--proxy-server`: every scheme goes to the loopback proxy.
  * - `--proxy-bypass-list=<-loopback>`: Chromium sends localhost, 127.0.0.0/8,
  *   [::1] and link-local addresses DIRECT by default, skipping any proxy.
- *   This removes that exception, so a page asking for 127.0.0.1 (the Lambda
- *   runtime API lives there) or 169.254.169.254 is judged by the proxy like
- *   any other host — and refused.
+ *   This removes that exception, so a page asking for 127.0.0.1 or a
+ *   link-local address (on Lambda the runtime API is at 169.254.100.1:9001)
+ *   is judged by the proxy like any other host — and refused.
  * - `--host-resolver-rules`: Chromium resolves no name at all; only the
  *   proxy's own address is exempt, because Chromium must reach it. If
  *   something did slip past the proxy it would have nowhere to go.
@@ -497,12 +606,12 @@ export default async (req) => {
     // flags (single-process, no sandbox) are for that container.
     const localExecutable = process.env.CHROMIUM_EXECUTABLE_PATH;
     const executablePath =
-      localExecutable || (await chromium.executablePath(CHROMIUM_PACK_URL));
+      localExecutable || (await verifiedChromiumPath());
 
     browser = await puppeteer.launch({
       env: chromiumEnv(process.env),
       args: [
-        ...(localExecutable ? [] : chromium.args),
+        ...(localExecutable ? [] : hardenChromiumArgs(chromium.args)),
         ...buildNetworkArgs(proxy.port),
         "--disable-background-networking",
         "--disable-default-apps",
@@ -512,6 +621,9 @@ export default async (req) => {
         "--metrics-recording-only",
         "--no-first-run",
         "--mute-audio",
+        // A popup would be a second page with none of the request
+        // interception or script removal applied to the first.
+        "--block-new-web-contents",
         // WebRTC is the one network path that ignores both the proxy and
         // the resolver rules: an ICE server given as an IP literal
         // (stun:10.0.0.5:3478) gets a UDP packet from this function. Forbid
@@ -525,6 +637,9 @@ export default async (req) => {
       defaultViewport: { width: 1280, height: 800 },
       executablePath,
       headless: "shell",
+      // Talk to Chromium over a pipe, not a DevTools port on loopback: a
+      // port is one more thing a page could try to reach.
+      pipe: true,
     });
 
     const page = await browser.newPage();
@@ -586,6 +701,22 @@ export default async (req) => {
       );
     }
 
+    // Measure the page where it lives before pulling it across. A script
+    // can grow the DOM to hundreds of megabytes with no network at all, and
+    // page.content() would copy every byte into this process before the
+    // size check below could object.
+    const renderedLength = await withTimeout(
+      page.evaluate(() => document.documentElement.outerHTML.length),
+      CONTENT_TIMEOUT_MS,
+      "Timeout: page size check did not return",
+    );
+    if (renderedLength > MAX_RESPONSE_BYTES) {
+      throw Object.assign(
+        new Error(`Rendered page too large (${renderedLength} characters > ${MAX_RESPONSE_BYTES})`),
+        { userMessage: "Rendered page too large", status: 413 },
+      );
+    }
+
     // Extract the rendered HTML
     // page.content() has no timeout of its own: a page that busy-loops after
     // network idle would hang here until the platform killed the function,
@@ -618,6 +749,12 @@ export default async (req) => {
     // (JSON-LD kept), <html> tag preserved for lang, body as text only.
     const head = extractHead(renderedHtml);
     const bodySnippet = extractBodySnippet(renderedHtml);
+    if (Buffer.byteLength(head, "utf8") > MAX_HEAD_BYTES) {
+      throw Object.assign(
+        new Error(`Rendered <head> too large (${Buffer.byteLength(head, "utf8")} bytes > ${MAX_HEAD_BYTES})`),
+        { userMessage: "Rendered page too large", status: 413 },
+      );
+    }
 
     const timing = Date.now() - startTime;
 
@@ -679,7 +816,16 @@ export default async (req) => {
     });
   } finally {
     if (browser) {
-      await browser.close().catch(() => {});
+      // A page that will not let go must not hold the function open until
+      // the platform kills it: that skips the failure report above.
+      const instance = browser;
+      await withTimeout(instance.close(), CLOSE_TIMEOUT_MS, "Timeout: browser.close()").catch(() => {
+        try {
+          instance.process()?.kill("SIGKILL");
+        } catch {
+          /* already gone */
+        }
+      });
     }
     if (proxy) {
       await proxy.close().catch(() => {});

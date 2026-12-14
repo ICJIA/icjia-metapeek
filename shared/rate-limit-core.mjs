@@ -128,6 +128,8 @@ function ipIdentity(ip) {
  * @param {string | undefined} ip
  * @returns {string} 16 hex chars, or "anon" when the IP is unknown
  */
+const MAX_TARGET_URL_LENGTH = 2048;
+
 export function hashIp(ip) {
   if (!ip) return "anon";
   return createHash("sha256").update(ipIdentity(ip)).digest("hex").slice(0, 16);
@@ -271,7 +273,14 @@ export function createSupabaseStore({ url, secretKey, timeoutMs = 2000, fetchImp
  * }} args
  * @returns {Promise<SourcedVerdict>}
  */
-export async function checkRateLimit({ ip, targetUrl, config, scope, env, memoryStore, fetchImpl, log, logMeta }) {
+export async function checkRateLimit({ ip, targetUrl: rawTargetUrl, config, scope, env, memoryStore, fetchImpl, log, logMeta }) {
+  // This runs on raw request input, before any route has checked its length.
+  // No valid target is longer than 2,048 characters; a longer one is treated
+  // as absent, so nothing below parses or stores megabytes of it.
+  const targetUrl =
+    typeof rawTargetUrl === "string" && rawTargetUrl.length <= MAX_TARGET_URL_LENGTH
+      ? rawTargetUrl
+      : undefined;
   const tier = resolveTier(targetUrl, config.trustedSuffixes);
   const checks = buildChecks({ ip, tier, limits: config, scope });
 

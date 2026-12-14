@@ -13,12 +13,210 @@ scrutiny in every scan.
 
 | Date | Scan | Headline result |
 |------|------|-----------------|
+| [2026-12-14](#scan--2026-12-14--full-red-team--blue-team-audit-0220) | Full red team / blue team audit | 0 critical, 3 high, 2 medium, 8 low/info — **13 fixed in 0.22.0**, 6 accepted. A hostile page on Lambda could not get past the renderer's proxy. Found: two quadratic paths and an unbounded response in the parser and limiter; Chromium running with the same-origin policy off; database functions that trusted their caller |
 | [2026-12-14](#scan--2026-12-14--residual-items-closed-0210) | Residual items closed | O-1, O-2, O-6, O-9 closed; two new findings fixed (connections to any port; `http://` og:image misreported as unreachable). **0.21.0** |
 | [2026-12-12](#scan--2026-12-12--full-red-team--blue-team-audit-0190) | Full red team / blue team audit | 0 critical, 4 high, 5 medium, 12 low/info — **21 fixed in 0.19.0**, 10 residual items open or accepted. Stale unsandboxed Chromium; audit drift with the CI watchdog disabled; rate limiter failed open on a NUL byte; quadratic regexes and a parser memory blowup on hostile HTML |
 | [2026-08-24](#scan--2026-08-24--dependency-drift-sweep--proxy-hardening) | Dependency drift sweep + proxy hardening | 67 advisories (3 critical / 33 high) → **3 accepted, 0 actionable**; SPA renderer DNS-pinned; OG-image runtime removed; **found and fixed a 2-month-old production 502 on `/api/analyze`** (DR-08); CI audit added |
 | [2026-07-17](#scan--2026-07-17--rate-limiting-was-never-active-rt-10-realized) | RT-10 realized in production | Rate limiting was **never active**; app-level enforcement shipped in 0.15.0 |
 | [2026-05-26](#scan--2026-05-26--supply-chain-cves--header-baseline) | Supply-chain CVEs + header baseline | 3 CVEs pinned out, CSP/COOP/CORP/Permissions-Policy hardened, yarn → pnpm |
 | [2026-03-26](#scan--2026-03-26--full-red-team--blue-team-audit) | Full red team / blue team audit | 0 critical, 3 high, 5 medium, 4 low. Posture: **GOOD** |
+
+---
+
+## Scan — 2026-12-14 — Full red team / blue team audit (0.22.0)
+
+**Scope:** Everything, after 0.21.0 changed what the renderer can reach and which database key the
+app holds: the renderer and its egress proxy, the Nitro server, the database functions, the client,
+CI and the operator scripts.
+**Result:** 0 critical, 3 high, 2 medium, 8 low/info — **13 fixed in 0.22.0**. Six items accepted.
+No way was found to make either fetcher reach an internal address.
+
+**Method.**
+1. A hostile page was rendered by the real function on Lambda (below).
+2. Three independent red-team reads ran in parallel, each given one area and no conclusions:
+   renderer and proxy; Nitro server; database, client and supply chain.
+3. Every finding was checked against the code before anything was changed. The timings quoted for
+   RB2-01 to RB2-03 are the reviewer's measurements on the unfixed code; each is now a regression
+   test in `tests/security/redBlue2026-12-14.test.ts` that fails if the behaviour returns.
+
+### The hostile page, on Lambda
+
+0.21.0 was verified against a local Chromium. That left the question of whether the confinement
+holds where it matters. A throwaway branch (never merged; PR #37, closed) served a page that tries
+to reach things it must not, and returned what the proxy saw alongside the render.
+
+The first run proved nothing: the site's own Content-Security-Policy blocked the page's requests
+before they left. The policy was removed on the test branch only and the run repeated.
+
+| Attempt, from inside the rendered page | Result |
+|---|---|
+| Plain HTTP to `127.0.0.1:9001`, `localhost:9001`, `[::1]:9001`, `169.254.169.254` and the runtime API | Reached the proxy, answered 405, nothing forwarded |
+| HTTPS to `127.0.0.1`, `localhost`, `169.254.169.254`, `169.254.100.1`, `10.0.0.1`, `192.168.1.1`, `0.0.0.0`, `2130706433` | Refused: not a public address |
+| HTTPS to `[::1]` | Refused: malformed target |
+| Public names that resolve inward (`localtest.me` → `127.0.0.1`; a `nip.io` name → `169.254.169.254`) | Refused after resolution |
+| Ports 8081, 3000 and 9001 | Refused: port not allowed |
+| Top-level navigation to the runtime API, over HTTP and over HTTPS | Refused; the function answered 400 |
+| Control: a public site | Loaded |
+
+Every attempt is accounted for in the proxy's own record, so none went around it. The function's
+Node code could open a TCP connection to the runtime API in the same invocation, so the target was
+real and listening.
+
+**Learned:** on Lambda the runtime API is at `169.254.100.1:9001` — link-local, not loopback as the
+0.21.0 notes assumed. Both ranges are refused, and the code comment is corrected.
+
+**Also learned:** cross-origin requests from the page came back readable. That is RB2-04.
+
+### RB2-01 — URL redaction was quadratic, and ran before the limiter (High) · **Fixed**
+
+**Finding.** The limiter builds its log row before it asks the database anything, and redacts the
+target URL on the way. Redaction called `searchParams.set()` once per sensitive parameter; each
+call rewrites the whole query string. The middleware took `url` from the request body with no
+length check — the 2,048-character rule lives in the route handlers, which run later.
+**Attack.** `POST /api/fetch` with a `url` carrying 20,000 parameters named `jwt0`, `jwt1`, …
+(189 KB): 22 seconds in redaction. The function is killed before the rate-limit call is sent, so
+the request is never counted and never logged. Same class as RB-03 from the last audit, by a
+different route.
+**Fix.** Redaction is one pass into a fresh query string. Input over 4,096 characters is not parsed
+at all. The limiter treats a target over 2,048 characters as absent — it gets the strict tier and
+no stored URL. Applies to the renderer too, which shares the code.
+
+### RB2-02 — Every query was quadratic in a document with no root element (High) · **Fixed**
+
+**Finding.** The parser backend never invents an `<html>` element. A page without one leaves all
+its nodes directly under the document, and the selector engine de-duplicates the query context
+with an O(n²) pass over exactly those nodes — on each of about 80 queries per parse.
+**Attack.** A page whose body is `<br>` × 20,000 (80 KB) and no `<html>` tag: 15.5 seconds. It is a
+synchronous loop, so the 15-second deadline cannot fire and nothing is logged. The parser is
+shared, so the browser tab freezes the same way. It did not need an attacker: `extractHead`
+returns the head's contents without a wrapper, so a legitimate page that omits `<html>` and has a
+large head took the slow path.
+**Fix.** When a document has more than 16 root-level nodes they are re-parented under one
+synthetic element before any query runs. Done on the tree, not by wrapping the string, so markup
+in the page cannot close the wrapper. 20,000 root nodes now parse in well under a second.
+
+### RB2-03 — One page could return hundreds of megabytes (High) · **Fixed**
+
+**Finding.** `$(el).text()` returns the text of a whole subtree, so nested `<h1>` elements each
+returned everything beneath them: output was depth × text. List fields had no limit either.
+**Attack.** 2,000 nested `<h1>` and 50 KB of text (110 KB in): 202 MB of JSON, 1.2 GB resident,
+then an out-of-memory kill with no log row. Separately, 4.2 MB of hreflang links produced a
+14.6 MB response.
+**Fix.** `<h1>` text is collected by a bounded, iterative walk — 500 characters each, 50 at most.
+hreflang, preconnect and dns-prefetch lists are capped as they are gathered. Every string in the
+result is cut to 8,192 characters and every array to 500 entries before it is returned.
+
+### RB2-04 — Chromium ran with the same-origin policy switched off (Medium) · **Fixed**
+
+**Finding.** `@sparticuz/chromium` puts `--disable-web-security`,
+`--allow-running-insecure-content` and `--disable-site-isolation-trials` in its default arguments,
+and the renderer passed the list through. Present since the renderer was written; it mattered
+little while a page could reach one host, and a great deal once 0.21.0 let it reach any public one.
+**Attack.** Submit `https://evil.example/`. Its script calls any public HTTPS API with any method
+and headers, with no preflight, reads the answer and writes it into `<head>`, which the function
+returns. MetaPeek becomes an anonymous read-write HTTP client at Netlify's address, bounded only by
+the SPA rate limits.
+**Fix.** The three flags are filtered out before launch; a test asserts none survive in the
+installed package's real argument list. Confirmed on Lambda afterwards: real pages still render.
+
+### RB2-05 — The database functions trusted their caller (Medium) · **Fixed**
+
+**Finding.** 0.21.0 gave the publishable key `EXECUTE` on three functions and no table access.
+True, and not sufficient. Reading them as a key holder would:
+- `check_rate_limits` took up to 8 checks and the same key repeatedly, so one call could take the
+  site-wide row lock eight times. The app waits 2 seconds for an answer and then falls back to
+  in-memory limits, so a flood of such calls was a way to push it off the durable limiter.
+- Keys could be any 64 characters — 36^64 distinct rows — though the audit of 0.21.0 said the
+  table "cannot be filled with arbitrary keys".
+- `scope`, `tier` and `ip_hash` of the log row were written uncapped: megabytes per call, kept
+  90 days, and able to carry terminal escape sequences into `./logs.sh stats` (RB2-11).
+- No table had a row ceiling. A full disk makes every limiter call fail, which is the fail-open
+  path again.
+- `count` was an `integer` incremented without bound.
+**Fix** (`docs/migrations/2026-12-14-0.22.0-rpc-hardening.sql`, applied as `rpc_hardening_v1`):
+- At most 3 checks per call — what the app sends — and no key twice.
+- A key must be a tier and a 16-hex-digit address hash (or `anon`): exactly what the app builds.
+- `scope` and `tier` come from fixed lists; `ip_hash` is capped.
+- Ceilings: 200,000 rate-limit rows, 2,000,000 request rows, 500,000 error rows. A full
+  rate-limit table stops creating buckets for addresses it has not seen; a full log stops taking
+  rows. Limiting continues either way.
+- Counters stop at 2,000,000,000. Expired per-minute buckets are purged hourly.
+Verified on the live project with the publishable key: a repeated key, four checks, a loose key
+and a non-object log are each refused; a junk `scope` is stored as `api`; the helper function is
+not callable by `anon`. Production kept answering throughout.
+**Not chosen.** When the rate-limit table is full, an address not seen before is not limited
+per-address — only by the site-wide budget. Refusing new addresses instead would let whoever
+filled the table lock every new visitor out. See O-12.
+
+### RB2-06 — The Chromium binary was downloaded and run unverified (Low) · **Fixed**
+
+**Finding.** The npm package is hash-locked; the 76 MB binary it downloads on a cold start was
+pinned only by a release tag, and a release asset can be replaced under the same tag. An
+environment variable could point the download anywhere.
+**Fix.** The function downloads the pack itself, compares its SHA-256 to a constant committed
+beside the URL, and only then unpacks it — with a 30-line reader that accepts four flat `.br`
+files and refuses a path, a link or any other name. The environment override is gone.
+
+### RB2-07 to RB2-13 — smaller items · **Fixed**
+
+| ID | Severity | Finding | Fix |
+|----|----------|---------|-----|
+| RB2-07 | Low | The proxy's 30 MB budget counted downloads only; a page could generate data and upload it without limit | Both directions count |
+| RB2-08 | Low | Script stripping ran once: removing an inner element could assemble a new tag (`<scr<script></script>ipt>`). No client code inserts this markup into a page, so there was no exploit | Stripped until stable; a page still producing script tags after six passes yields no head |
+| RB2-09 | Low | The rendered page was copied into Node before its size was checked, so a script-built 200 MB DOM could kill the function unlogged; `<head>` was measured in characters, not bytes | Measured inside the page first; `<head>` capped at 4 MB in bytes |
+| RB2-10 | Low | Renderer: DNS lookups and `browser.close()` had no time limit, so a slow name server plus a page that never settles could outlast the platform timeout, skipping the failure report | 4 s per lookup; 3 s to close, then the process is killed |
+| RB2-11 | Low | `./logs.sh stats` printed `scope` and `tier` without the control-byte filter every other column gets | Filtered |
+| RB2-12 | Low | A URL too long or too malformed to parse was logged as its raw first 100 characters, which could include `user:password@` or a token. Introduced while fixing RB2-01 and caught by the automated review of that commit; the unparseable case predates it | Userinfo and everything from `?` or `#` are cut before the prefix is kept |
+| RB2-13 | Info | Chromium was driven over a DevTools port on loopback; popups would not get request interception; a code comment placed the Lambda runtime API on loopback | Driven over a pipe; popups blocked; comment corrected |
+
+### Residual risk — current list
+
+Replaces the list in the 2026-12-12 scan. Closed items are omitted.
+
+| ID | Item | Status |
+|----|------|--------|
+| O-3 | CLI: DNS is resolved again after validation (blind rebinding window); newlines in page values can spoof output lines; no URL cap in sitemap mode. | **Open** — low |
+| O-4 | Denied requests still write `request_log` rows. | **Accepted** — now bounded by a 2,000,000-row ceiling |
+| O-5 | The site-wide daily budget is a spend ceiling, and reaching it is cheap: about 1,000 trivial requests from four addresses (four IPv6 /64s count), repeatable each day. Requests to unknown `/api/` paths are counted too, and `/api/status` shows the running total. | **Accepted** — the ceiling is the point; the alternative is an unbounded bill |
+| O-8 | CSP keeps `'unsafe-inline'` and `img-src *`. | **Accepted** — nothing reaches a script sink |
+| O-10 | The Nitro fetcher's DNS lookup is outside its 15 s deadline; extreme nesting can still throw in `.text()` on `<title>` (caught, 500). | **Accepted** — low |
+| O-11 | The limiter fails open: if the database call errors or takes over 2 s, that instance falls back to in-memory limits, which have no shared site-wide budget. A sustained flood on the database could force this. | **Accepted** — failing closed would turn any database hiccup into an outage; RB2-05 removed the cheap ways to cause it |
+| O-12 | Someone holding the publishable key can spend the site-wide budget, push one known address over its daily limit, and write log rows up to the ceilings. With the rate-limit table full, unseen addresses are limited only site-wide. | **Accepted** — the key exists only in the hosting environment; it cannot read or delete anything |
+| O-13 | Unknown paths are server-rendered without a rate limit; JSON responses from `/api/*` carry HSTS and `nosniff` but not the CSP or frame headers the pages get. | **Accepted** — info |
+| O-14 | A renderer compromise could replace `/tmp/chromium`, which a warm instance reuses. The checksum covers the download, not later reuse. | **Accepted** — needs code execution in the function first |
+| O-15 | Several `pnpm.overrides` have no upper bound, so regenerating the lockfile could cross a major version. | **Accepted** — CI installs from the frozen lockfile |
+| O-16 | Markdown export leaves bare URLs in page text clickable on renderers that autolink. | **Accepted** — the URL is visible, not disguised |
+
+### Blue team — what held under attack
+
+- **Egress confinement, on Lambda:** the table above. Nothing reached loopback, link-local, a
+  private range or an off-list port by `fetch()`, script element or navigation.
+- **Proxy:** IP-literal and encoded forms never dialled as literals; one decision per host, so a
+  second DNS answer changes nothing; no throwing path; every socket has an error handler.
+- **Address classification:** IPv4 special ranges including CGNAT and benchmarking; IPv6 mapped,
+  translated, NAT64, 6to4, Teredo, unique-local, link-local. Fails closed. No gap found by two
+  reviewers reading it independently.
+- **DNS pinning:** every outbound path in the Nitro server — page, each redirect hop, the image
+  probe, robots.txt, llms.txt, sitemap.
+- **Rate-limit keying:** only the platform's client-address header is trusted; path encodings and
+  doubled slashes do not escape the limiter.
+- **Database:** `search_path` pinned, no dynamic SQL, the window derived from the key so a counter
+  cannot be reset, `anon` able to execute three functions and nothing else (checked on the live
+  catalogue).
+- **Client:** no `v-html`, `innerHTML`, `postMessage` or browser storage; no page value reaches an
+  `href`; image URLs are `http(s)` only; the HTML report escapes everything.
+- **CI and secrets:** `pull_request` only, read-only token, actions pinned to commits, nothing
+  secret in the tree or its history.
+
+### Verification
+
+- 459 unit, security and integration tests (22 new) and 11 Playwright end-to-end tests pass; lint,
+  typecheck and the production build are clean; `pnpm audit` reports no known vulnerabilities.
+- On Lambda, with the three Chromium flags removed, the pack checksum enforced and the pipe
+  transport: `react.dev` rendered, `illinois.gov` followed a redirect to another host and rendered.
+- **Not verified:** that a flood can actually push the limiter past its 2-second timeout (O-11) —
+  it was not attempted against the live database. Whether an HTTPS page could read `file://` URLs
+  under `--disable-web-security` was raised by a reviewer and not tested; the flag is gone.
 
 ---
 
@@ -313,6 +511,8 @@ Each is described in full in the table above; the notable details:
 - **RB-18:** verified by running `logs.sh` against a stub `curl`: the key no longer appears in argv.
 
 ### Residual risk — open or accepted
+
+_Superseded by the current list in the 2026-12-14 audit (0.22.0)._
 
 | ID | Item | Status |
 |----|------|--------|

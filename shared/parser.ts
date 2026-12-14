@@ -31,6 +31,91 @@ const PARSER_OPTIONS = {
   },
 } as const;
 
+/** Limits on what one page may put into the result (see capResult). */
+const MAX_H1 = 50;
+const MAX_H1_CHARS = 500;
+const MAX_HREFLANG = 200;
+const MAX_HINTS = 100;
+const MAX_STRING_CHARS = 8192;
+const MAX_ARRAY_ITEMS = 500;
+/** Root-level nodes above which the document is given a single root. */
+const MAX_ROOT_NODES = 16;
+
+interface DomNode {
+  type?: string;
+  data?: string;
+  children?: DomNode[];
+  parent?: DomNode | null;
+  prev?: DomNode | null;
+  next?: DomNode | null;
+}
+
+/**
+ * Gives the document a single root element when it has many.
+ *
+ * htmlparser2 never synthesizes `<html>`, so a page (or a `<head>` slice)
+ * without one leaves every node directly under the document. css-select
+ * de-duplicates the query context with an O(n²) pass over exactly those
+ * nodes, on every query — 20,000 root-level `<br>` cost 15 seconds, on the
+ * server and in the browser. One wrapper element makes the context a single
+ * node. It is done on the tree, not by wrapping the string, so no markup in
+ * the page can close it.
+ */
+function ensureSingleRoot($: ReturnType<typeof load>): void {
+  const doc = $.root()[0] as unknown as DomNode;
+  const kids = doc.children ?? [];
+  if (kids.length <= MAX_ROOT_NODES) return;
+  const wrapper = $("<metapeek-root></metapeek-root>")[0] as unknown as DomNode;
+  wrapper.children = kids;
+  for (const kid of kids) kid.parent = wrapper;
+  wrapper.parent = doc;
+  wrapper.prev = null;
+  wrapper.next = null;
+  doc.children = [wrapper];
+}
+
+/**
+ * Text of a node, stopping at `max` characters. cheerio's `.text()` returns
+ * the whole subtree, so 2,000 nested `<h1>` each returned everything below
+ * them: 110 KB in, 200 MB out. Iterative, so depth cannot overflow the stack.
+ */
+function boundedText(node: DomNode, max: number): string {
+  let out = "";
+  const stack: DomNode[] = [node];
+  while (stack.length > 0 && out.length < max) {
+    const current = stack.pop() as DomNode;
+    if (current.type === "text") {
+      out += current.data ?? "";
+    } else if (current.children) {
+      for (let i = current.children.length - 1; i >= 0; i--) {
+        stack.push(current.children[i] as DomNode);
+      }
+    }
+  }
+  return out.slice(0, max);
+}
+
+/**
+ * Truncates every string and array in the result. The parser's output goes
+ * straight into an API response; without a ceiling a 4 MB page of hreflang
+ * links became a 14 MB response. Depth is bounded because JSON-LD is.
+ */
+function capResult<T>(value: T, depth = 0): T {
+  if (typeof value === "string") {
+    return (value.length > MAX_STRING_CHARS ? value.slice(0, MAX_STRING_CHARS) : value) as T;
+  }
+  if (depth > 12 || value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) {
+    const items = value.length > MAX_ARRAY_ITEMS ? value.slice(0, MAX_ARRAY_ITEMS) : value;
+    return items.map((item) => capResult(item, depth + 1)) as T;
+  }
+  const out: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+    out[key] = capResult(item, depth + 1);
+  }
+  return out as T;
+}
+
 /**
  * Parses HTML string and extracts all meta tags into a structured object.
  *
@@ -39,6 +124,7 @@ const PARSER_OPTIONS = {
  */
 export function parseMetaTags(html: string): MetaTags {
   const $ = load(html, PARSER_OPTIONS);
+  ensureSingleRoot($);
 
   // Helper to get meta content by selector
   const getMeta = (selector: string): string | undefined => {
@@ -193,24 +279,28 @@ export function parseMetaTags(html: string): MetaTags {
     const lang = $(el).attr("hreflang");
     const href = $(el).attr("href");
     if (lang && href) hreflangLinks.push({ lang, href });
+    return hreflangLinks.length < MAX_HREFLANG;
   });
 
   const preconnectHints: string[] = [];
   $('link[rel="preconnect"]').each((_, el) => {
     const href = $(el).attr("href");
     if (href) preconnectHints.push(href);
+    return preconnectHints.length < MAX_HINTS;
   });
 
   const dnsPrefetchHints: string[] = [];
   $('link[rel="dns-prefetch"]').each((_, el) => {
     const href = $(el).attr("href");
     if (href) dnsPrefetchHints.push(href);
+    return dnsPrefetchHints.length < MAX_HINTS;
   });
 
   const h1Tags: string[] = [];
   $("h1").each((_, el) => {
-    const text = $(el).text().trim();
+    const text = boundedText(el as unknown as DomNode, MAX_H1_CHARS).trim();
     if (text) h1Tags.push(text);
+    return h1Tags.length < MAX_H1;
   });
 
   const duplicates = {
@@ -390,7 +480,7 @@ export function parseMetaTags(html: string): MetaTags {
     detectedAnalytics,
   };
 
-  return {
+  return capResult({
     title,
     description,
     viewport,
@@ -412,7 +502,7 @@ export function parseMetaTags(html: string): MetaTags {
     microsoft,
     structuredData,
     seoInsights,
-  };
+  });
 }
 
 /** True for a non-null, non-array object — the only shape a schema can be. */

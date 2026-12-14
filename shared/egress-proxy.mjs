@@ -173,6 +173,15 @@ export async function startEgressProxy({
             clientSocket.destroy();
           }
         });
+        // Uploads count too: a page can generate data and POST it, and an
+        // uncounted direction would make this an upload relay.
+        clientSocket.on("data", (chunk) => {
+          bytes += chunk.length;
+          if (bytes > maxBytes) {
+            upstream.destroy();
+            clientSocket.destroy();
+          }
+        });
         upstream.pipe(clientSocket);
         clientSocket.pipe(upstream);
       });

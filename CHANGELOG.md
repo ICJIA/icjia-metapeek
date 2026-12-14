@@ -15,6 +15,7 @@ finding, why it mattered in this codebase, and what was done about it — in
 
 | Date | Scan | Result |
 |------|------|--------|
+| **2026-12-14** | [Full red team / blue team audit](SECURITY-AUDIT.md#scan--2026-12-14--full-red-team--blue-team-audit-0220) | 0 critical, 3 high, 2 medium, 8 low/info — **13 fixed in 0.22.0**, 6 accepted. A hostile page rendered on Lambda could not get past the egress proxy |
 | **2026-12-14** | [Residual items closed](SECURITY-AUDIT.md#scan--2026-12-14--residual-items-closed-0210) | O-1, O-2, O-6 and O-9 closed, two new findings fixed (any-port connections; `http://` og:image misreported as unreachable). The app no longer needs the service-role key; the SPA renderer reaches the network only through a validating egress proxy. Shipped in 0.21.0 |
 | **2026-12-12** | [Full red team / blue team audit](SECURITY-AUDIT.md#scan--2026-12-12--full-red-team--blue-team-audit-0190) | 0 critical, 4 high, 5 medium, 12 low/info — **21 fixed in 0.19.0**; 10 residual items open or accepted. Chromium 143 → 158; audit drift (4 critical / 74 high) cleared and the disabled CI watchdog re-enabled; rate limiter no longer fails open on a NUL byte; hostile-HTML CPU and memory blowups removed |
 | **2026-08-24** | [Dependency drift sweep + proxy hardening](SECURITY-AUDIT.md#scan--2026-08-24--dependency-drift-sweep--proxy-hardening) | 67 advisories found (3 critical / 33 high) after 3 months of unwatched drift. All fixed via refreshed `pnpm.overrides`; 3 remain with no upstream patch and are listed in `auditConfig.ignoreCves` (unreachable code paths). Also: SPA renderer DNS-pinned (DR-03), non-HTML responses rejected pre-download (DR-04), rate-limit table de-duplicated (DR-05), weekly CI audit added (DR-06), OG-image runtime removed (DR-07), and **a 2-month-old production 502 on `/api/analyze` found and fixed** (DR-08). |
@@ -25,8 +26,8 @@ finding, why it mattered in this codebase, and what was done about it — in
 ### Current status
 
 - `pnpm audit --prod --audit-level high` → **exits clean**
-- `pnpm audit` (all severities, production and development) → **no known vulnerabilities** as of 0.20.2; nothing is on an ignore list
-- **437** unit, security, and integration tests pass (plus 11 Playwright e2e)
+- `pnpm audit` (all severities, production and development) → **no known vulnerabilities** as of 0.22.0; nothing is on an ignore list
+- **459** unit, security, and integration tests pass (plus 11 Playwright e2e)
 - Production build succeeds with the Nitro netlify preset, prerender included
 - Re-checked automatically: `.github/workflows/audit.yml`, weekly and on every dependency change
 
@@ -47,6 +48,33 @@ A full axe-core (WCAG 2.1 AA) accessibility audit was performed on 2026-03-26 us
 | ARIA landmarks | PASS | Live regions properly nested in landmarks |
 
 **Tests:** 5 Playwright tests (3 axe-core scans + 2 keyboard navigation) — all passing with 0 violations.
+
+---
+
+## [0.22.0] - 2026-12-14
+
+Fixes from the red team / blue team audit of 2026-12-14. Full write-up: [SECURITY-AUDIT.md](SECURITY-AUDIT.md#scan--2026-12-14--full-red-team--blue-team-audit-0220).
+
+### Security
+
+- **A long URL could make a request invisible to the rate limiter.** Redacting the target URL for the log was quadratic in the number of sensitive-looking parameters and ran before the limiter: 20,000 parameters took 22 seconds, the function was killed, and the request was never counted. Redaction is now one pass, and a target over 2,048 characters is dropped before it is parsed or stored.
+- **A page with no `<html>` element made every parser query quadratic** — 80 KB of `<br>` took 15 seconds, on the server and in the browser. Such a document is now given a single root before it is queried.
+- **Bounded output.** Nested `<h1>` elements multiplied their text (110 KB in, 200 MB out); list fields had no limit. Heading text, lists and every string in the result are now capped.
+- **Chromium no longer runs with the same-origin policy off.** The bundled package enables `--disable-web-security` and two related flags by default; with them a rendered page could use MetaPeek as an HTTP client for any public API and read the answers. They are filtered out.
+- **The Chromium binary is verified.** The pack is checked against a committed SHA-256 before it is unpacked. The `CHROMIUM_PACK_URL` environment override is removed.
+- **Database functions hardened** against a caller holding the publishable key: at most three checks and no repeated key per call, exact key shapes, capped log columns, row ceilings on all three tables. Schema: `docs/migrations/2026-12-14-0.22.0-rpc-hardening.sql` (applied).
+- Renderer: uploads count against the proxy's byte budget; the page is measured before it is copied out; DNS and browser shutdown are time-limited; Chromium is driven over a pipe and popups are blocked.
+- Script stripping repeats until stable, so removing one element cannot assemble another.
+- A URL that cannot be parsed is logged without its userinfo, query or fragment.
+- `./logs.sh stats` strips control bytes from the values it prints.
+
+### Verified
+
+- A hostile page rendered by the real function on Lambda tried loopback, link-local, private ranges, names resolving inward, off-list ports and top-level navigation to the Lambda runtime API. Every attempt reached the proxy and was refused.
+
+### Changed
+
+- 22 new tests; 459 unit, security and integration tests in all.
 
 ---
 

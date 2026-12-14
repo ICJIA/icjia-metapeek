@@ -297,8 +297,14 @@ if mode == "stats":
     denied = [r for r in rows if r.get("allowed") is False]
     print(f"{total} request(s)" + (f", {len(denied)} denied" if denied else ", none denied"))
     print()
+    # These columns are database content like any other: strip control bytes
+    # before they reach the terminal, and keep a stray long value short.
+    import re as _re
+    _ctl = _re.compile(r"[\x00-\x1f\x7f\x80-\x9f]")
+    def _label(v):
+        return _ctl.sub("", str(v))[:40]
     for label, key in (("scope", "scope"), ("tier", "tier")):
-        counts = Counter(r.get(key) or "(unset)" for r in rows)
+        counts = Counter(_label(r.get(key) or "(unset)") for r in rows)
         if counts:
             print(f"by {label}:")
             for name, n in counts.most_common():
