@@ -56,6 +56,7 @@ A full axe-core (WCAG 2.1 AA) accessibility audit was performed on 2026-03-26 us
 - **All 7 open Dependabot alerts cleared.** `pnpm audit` now reports no known vulnerabilities at any severity. Each package was a transitive dependency with no in-range fix, so each is pinned forward in `pnpm.overrides`:
   - `css-what` 6.2.2 → 8.1.0 (via `cheerio`; 3 advisories). Not reachable before the fix either: every selector MetaPeek passes to cheerio is a literal in `shared/parser.ts`, never page or user input.
   - `glob` 13.0.7 → 14.0.9 and `minimatch` 10.2.6 → 11.0.12 (via `@vue/test-utils` → `js-beautify`; 4 advisories). Development-only.
+- **Vite GHSA-p4f5-76q4-ffq7** (critical, dev-server remote code execution when the server is exposed with `--host`): not affected — the tree resolves a single `vite` 8.4.2, and 8.4.0 onward carries the fix. The `pnpm.overrides` floors now sit at the patched releases (`vite@7` → `>=7.3.8`, and any 8.x below 8.3.7 → `>=8.3.7`) so a transitive dependency cannot pull a vulnerable one back in.
 - Removed `pnpm.auditConfig.ignoreCves`: `image-size` has left the dependency tree, so the two ignored CVEs no longer apply to anything. SECURITY-AUDIT.md O-9 is closed.
 
 ### Documentation
