@@ -56,6 +56,15 @@ A full axe-core (WCAG 2.1 AA) accessibility audit was performed on 2026-03-26 us
 ### Fixed
 
 - **AI readiness reads JSON-LD inside `@graph`.** A page whose structured data is one block of the form `{ "@context": …, "@graph": [ … ] }` (what Yoast SEO and many site generators emit) has its dates and author on the graph's nodes. Content Freshness and Authorship read only a block's own properties, so such a page was told "No published or modified date found" while having both. The lookup now reads each block and then its graph's nodes (a graph inside a graph too, to a depth of 4 and 200 nodes in all, since the data is the inspected page's). A block's own properties still come first. Found on drafter.dev. Tests: `tests/unit/aiReadinessGraph.test.ts`.
+## [0.23.0] - 2026-12-14
+
+### Added
+
+- **"Why do I need this?" page (`/why`)**, linked from the header (a "?" icon on small screens) and the footer. An infographic-style explainer for non-technical managers and new ICJIA web developers: how a link preview is built and cached, how much of the web is missing share and search tags, and where MetaPeek fits. Every figure is cited to its source (Pew Research, HTTP Archive Web Almanac 2024/2025, Meta for Developers). Dark by default, prerendered, and covered by an axe test in both color modes.
+
+### Changed
+
+- Header on small screens: smaller logo and wordmark, Beta badge hidden below `sm`, so the new link fits at 360 px.
 
 ## [0.22.0] - 2026-12-14
 
