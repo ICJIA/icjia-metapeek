@@ -283,11 +283,11 @@ Limits are tiered by the **target** you ask MetaPeek to analyze, per client IP:
 
 | Target host                      | Standard API (`/api/analyze`, `/api/fetch`, `/api/ai-check`) | SPA render (`/api/fetch-spa`, headless Chromium) |
 | -------------------------------- | ------------------------------------------------------------ | ------------------------------------------------ |
-| `*.illinois.gov`, `*.icjia.app`  | 30/min · 250/day                                             | 3/min · 12/day                                   |
+| `*.illinois.gov`, `*.icjia.app`  | 30/min · 125/day                                             | 3/min · 12/day                                   |
 | Everything else                  | 5/min · 50/day                                               | 1/min · 10/day                                   |
 
 - `429` responses include a `Retry-After` header (seconds) and a JSON body with `retryAfter`.
-- A site-wide daily budget also applies (1,000 requests; 50 SPA renders); when exhausted the API returns `503` until the 24-hour window resets. No single client can use more than a quarter of it.
+- A site-wide daily budget also applies (500 requests; 50 SPA renders); when exhausted the API returns `503` until the 24-hour window resets. No single client can use more than a quarter of it.
 - Successful `GET /api/analyze` responses are CDN-cached for 60 seconds per URL — repeat checks of the same URL don't count against your limits. (Not when `METAPEEK_API_KEY` is set: private mode is never cached.)
 - Requests are logged for abuse monitoring (**redacted** target URL, host, tier, verdict, **hashed** IP, user agent) and purged after 90 days. Raw IPs are never stored — the Supabase request log and the application's own function logs both record only a truncated SHA-256 of the address. Read the log with [`./logs.sh`](#operations--logs--status).
 - Limits are enforced in the application against a Supabase counter store. Netlify's per-route `rateLimit` function config is not used: Nitro deploys all routes as a single function, so Netlify never reads per-route configs ([nuxt/nuxt#33721](https://github.com/nuxt/nuxt/issues/33721)).
@@ -1278,7 +1278,7 @@ Closed items are omitted; this replaces the list in the 2026-12-12 audit.
 |----|------|--------|
 | O-3 | CLI: DNS re-resolution window after validation; newline spoofing of output lines; no URL cap in sitemap mode. | **Open** — low |
 | O-4 | Denied requests still write log rows. | **Accepted** — now capped at 2,000,000 rows |
-| O-5 | The site-wide daily budget is cheap to exhaust: about 1,000 trivial requests from four addresses, repeatable daily. | **Accepted** — it is a spend ceiling by design |
+| O-5 | The site-wide daily budget is cheap to exhaust: about 500 trivial requests from four addresses, repeatable daily. | **Accepted** — it is a spend ceiling by design |
 | O-8 | CSP keeps `'unsafe-inline'` and `img-src *`. | **Accepted** — nothing reaches a script sink |
 | O-10 | The Nitro fetcher's DNS lookup is outside its deadline; extreme nesting can still produce a 500. | **Accepted** — low |
 | O-11 | The limiter fails open: if the database errors or takes over 2 s, that instance uses in-memory limits with no shared site-wide budget. | **Accepted** — failing closed would turn a database hiccup into an outage |

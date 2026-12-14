@@ -141,6 +141,14 @@ export default defineNuxtConfig({
   // Prerender the landing page at build time — served as static HTML from
   // Netlify's CDN, no Netlify Function cold start on first visit.
   // CORS configuration for the /api/* proxy endpoints (SSR/serverless).
+  // Prerender /why as why.html, not why/index.html. With the subfolder form
+  // Netlify answers /why with a 301 to /why/, so the canonical
+  // (https://metapeek.icjia.app/why) pointed at a redirect: the very
+  // canonical/trailing-slash mismatch MetaPeek warns other sites about.
+  nitro: {
+    prerender: { autoSubfolderIndex: false },
+  },
+
   routeRules: {
     "/": { prerender: true },
     // Static explainer page ("Why do I need this?"), linked from the header.

@@ -11,7 +11,8 @@
  */
 
 useSeoMeta({
-  title: "Why do I need this? — MetaPeek",
+  // The site-name suffix ("| MetaPeek") is added by @nuxtjs/seo.
+  title: "Why do I need this?",
   description:
     "Why every link ICJIA shares needs working preview and search tags — the numbers, the sources, and what MetaPeek checks.",
   ogTitle: "Why do I need this? — MetaPeek",

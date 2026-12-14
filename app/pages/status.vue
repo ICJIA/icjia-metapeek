@@ -9,7 +9,8 @@
 import type { StatusPayload } from "~~/server/api/status.get";
 
 useSeoMeta({
-  title: "Status — MetaPeek",
+  // The site-name suffix ("| MetaPeek") is added by @nuxtjs/seo.
+  title: "Status",
   description:
     "Live service status for MetaPeek: version, request totals, site-wide daily budgets, and failures.",
   robots: "noindex, nofollow",

@@ -51,10 +51,16 @@ A full axe-core (WCAG 2.1 AA) accessibility audit was performed on 2026-03-26 us
 
 ---
 
-## [Unreleased]
+## [0.23.1] - 2026-12-14
+
+### Changed
+
+- **Site-wide daily API budget halved: 1,000 → 500 requests.** The SPA render budget stays at 50. The `*.illinois.gov` / `*.icjia.app` per-client allowance is halved with it (250 → 125/day) so that no single client can hold more than a quarter of the budget (`tests/unit/rateLimitConfig.test.ts`).
 
 ### Fixed
 
+- **`/why` no longer redirects to `/why/`.** Prerendered pages are now written as `why.html` rather than `why/index.html` (`nitro.prerender.autoSubfolderIndex: false`), so Netlify serves `/why` directly and the page's canonical no longer points at a 301. The same applies to `/status`.
+- **Page titles no longer say "MetaPeek" twice.** `/why` and `/status` added "— MetaPeek" themselves on top of the "| MetaPeek" that @nuxtjs/seo appends.
 - **AI readiness reads JSON-LD inside `@graph`.** A page whose structured data is one block of the form `{ "@context": …, "@graph": [ … ] }` (what Yoast SEO and many site generators emit) has its dates and author on the graph's nodes. Content Freshness and Authorship read only a block's own properties, so such a page was told "No published or modified date found" while having both. The lookup now reads each block and then its graph's nodes (a graph inside a graph too, to a depth of 4 and 200 nodes in all, since the data is the inspected page's). A block's own properties still come first. Found on drafter.dev. Tests: `tests/unit/aiReadinessGraph.test.ts`.
 ## [0.23.0] - 2026-12-14
 
