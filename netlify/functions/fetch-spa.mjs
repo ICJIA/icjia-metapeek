@@ -41,6 +41,29 @@ import {
 } from "../../shared/error-log-core.mjs";
 import { isPrivateIp, isPrivateIpv6, isAllowedPort } from "../../shared/ssrf-core.mjs";
 import { startEgressProxy } from "../../shared/egress-proxy.mjs";
+import net from "node:net";
+
+// TEST BRANCH ONLY — never merged. Reports what the egress proxy saw, and
+// whether the Lambda runtime API is really listening where the probe aims.
+async function probeDiagnostics(proxy) {
+  const api = process.env.AWS_LAMBDA_RUNTIME_API || null;
+  let open = null;
+  if (api) {
+    const [host, port] = api.split(":");
+    open = await new Promise((resolve) => {
+      const s = net.connect({ host, port: Number(port) });
+      const t = setTimeout(() => { s.destroy(); resolve(false); }, 1500);
+      s.once("connect", () => { clearTimeout(t); s.destroy(); resolve(true); });
+      s.once("error", () => { clearTimeout(t); resolve(false); });
+    });
+  }
+  return {
+    lambda: Boolean(process.env.AWS_LAMBDA_FUNCTION_NAME),
+    runtimeApi: api,
+    runtimeApiOpenFromNode: open,
+    egress: proxy ? proxy.stats() : null,
+  };
+}
 import { extractHead, extractBodySnippet } from "../../shared/html-extract.mjs";
 
 // ═══════════════════════════════════════════════════════════
@@ -629,6 +652,7 @@ export default async (req) => {
       bodySnippet,
       renderedWith: "chromium",
       timing,
+      _probe: await probeDiagnostics(proxy),
     }), {
       status: 200,
       headers: { "Content-Type": "application/json" },
@@ -673,7 +697,7 @@ export default async (req) => {
       req,
     });
 
-    return new Response(JSON.stringify({ ok: false, error: userMessage }), {
+    return new Response(JSON.stringify({ ok: false, error: userMessage, _internal: message.slice(0, 300), _probe: await probeDiagnostics(proxy) }), {
       status,
       headers: { "Content-Type": "application/json" },
     });

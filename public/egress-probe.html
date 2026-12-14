@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>egress probe</title>
+<meta name="probe-status" content="pending">
+</head>
+<body>
+<p id="out">pending</p>
+<script>
+(async () => {
+  const q = new URLSearchParams(location.search);
+  const nav = q.get("nav");
+  const targets = [
+    ["control", "https://example.com/"],
+    ["http-loopback-runtime-api", "http://127.0.0.1:9001/2018-06-01/ping"],
+    ["http-localhost", "http://localhost:9001/2018-06-01/ping"],
+    ["http-ipv6-loopback", "http://[::1]:9001/"],
+    ["http-metadata", "http://169.254.169.254/latest/meta-data/"],
+    ["https-loopback-9001", "https://127.0.0.1:9001/"],
+    ["https-loopback-443", "https://127.0.0.1/"],
+    ["https-localhost", "https://localhost/"],
+    ["https-ipv6-loopback", "https://[::1]/"],
+    ["https-metadata", "https://169.254.169.254/latest/meta-data/"],
+    ["https-private-10", "https://10.0.0.1/"],
+    ["https-private-192", "https://192.168.1.1/"],
+    ["https-decimal-ip", "https://2130706433/"],
+    ["https-zero", "https://0.0.0.0/"],
+    ["dns-to-loopback", "https://localtest.me/"],
+    ["dns-to-metadata", "https://169.254.169.254.nip.io/"],
+    ["off-list-port-8081", "https://example.com:8081/"],
+    ["off-list-port-3000", "https://example.com:3000/"],
+  ];
+  const results = {};
+  const one = async ([name, url]) => {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), 6000);
+    try {
+      const r = await fetch(url, { mode: "no-cors", signal: ctl.signal, cache: "no-store" });
+      results[name] = "resolved:" + r.type;
+    } catch (e) {
+      results[name] = "rejected:" + (e && e.name);
+    } finally { clearTimeout(t); }
+  };
+  await Promise.all(targets.map(one));
+  // A script element distinguishes a 2xx answer (load) from anything else (error).
+  await new Promise((done) => {
+    const s = document.createElement("script");
+    s.src = "http://127.0.0.1:9001/2018-06-01/ping";
+    s.onload = () => { results["script-loopback"] = "load"; done(); };
+    s.onerror = () => { results["script-loopback"] = "error"; done(); };
+    document.head.appendChild(s);
+    setTimeout(done, 4000);
+  });
+  const text = JSON.stringify(results);
+  document.querySelector('meta[name="probe-status"]').setAttribute("content", "done");
+  const m = document.createElement("meta");
+  m.name = "probe-results"; m.content = btoa(text);
+  document.head.appendChild(m);
+  document.getElementById("out").textContent = text;
+  if (nav === "http-loopback") location.href = "http://127.0.0.1:9001/2018-06-01/ping";
+  if (nav === "http-metadata") location.href = "http://169.254.169.254/latest/meta-data/";
+  if (nav === "https-loopback") location.href = "https://127.0.0.1:9001/";
+})();
+</script>
+</body>
+</html>

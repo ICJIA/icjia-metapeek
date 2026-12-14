@@ -134,6 +134,7 @@ export async function startEgressProxy({
   // Anything that is not CONNECT is a plain-HTTP request Chromium wants
   // forwarded. Refused: the renderer is HTTPS-only.
   const server = http.createServer((_req, res) => {
+    if (denied.length < 50) denied.push({ host: String(_req.url).slice(0, 120), reason: "plain http (405)" });
     res.writeHead(405, { Connection: "close", "Content-Length": "0" });
     res.end();
   });
