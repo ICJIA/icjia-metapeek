@@ -28,8 +28,8 @@ function stubNetwork() {
         { status: 200, headers: { "Content-Type": "application/json" } },
       );
     }
-    if (u.includes("/rest/v1/error_log")) {
-      calls.push({ url: u, body: JSON.parse(String(init?.body)) });
+    if (u.includes("/rest/v1/rpc/log_error")) {
+      calls.push({ url: u, body: JSON.parse(String(init?.body)).p_row });
       return new Response(null, { status: 201 });
     }
     throw new Error(`unexpected fetch in test: ${u}`);

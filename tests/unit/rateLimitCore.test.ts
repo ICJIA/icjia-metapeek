@@ -271,6 +271,45 @@ describe("createSupabaseStore", () => {
 describe("checkRateLimit (orchestrator)", () => {
   const env = { SUPABASE_URL: "https://p.supabase.co", SUPABASE_SECRET_KEY: "k" };
 
+  it("authenticates with the restricted publishable key when one is set", async () => {
+    const fetchImpl = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ allowed: true, violated_key: null, retry_after: 0 }), {
+        status: 200,
+      }),
+    );
+    const verdict = await checkRateLimit({
+      ip: "203.0.113.7",
+      targetUrl: "https://example.com",
+      config: LIMITS,
+      scope: "api",
+      env: { ...env, SUPABASE_PUBLISHABLE_KEY: "sb_publishable_stub" },
+      fetchImpl,
+      memoryStore: createMemoryStore(),
+    });
+    expect(verdict.source).toBe("supabase");
+    const [, init] = fetchImpl.mock.calls[0]!;
+    expect(init.headers["apikey"]).toBe("sb_publishable_stub");
+    expect(init.headers["Authorization"]).toBe("Bearer sb_publishable_stub");
+  });
+
+  it("uses Supabase when only the publishable key is set — no secret key in the app", async () => {
+    const fetchImpl = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ allowed: true, violated_key: null, retry_after: 0 }), {
+        status: 200,
+      }),
+    );
+    const verdict = await checkRateLimit({
+      ip: "203.0.113.7",
+      targetUrl: "https://example.com",
+      config: LIMITS,
+      scope: "api",
+      env: { SUPABASE_URL: "https://p.supabase.co", SUPABASE_PUBLISHABLE_KEY: "sb_publishable_stub" },
+      fetchImpl,
+      memoryStore: createMemoryStore(),
+    });
+    expect(verdict.source).toBe("supabase");
+  });
+
   it("uses Supabase when credentials are present", async () => {
     const fetchImpl = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ allowed: true, violated_key: null, retry_after: 0 }), {

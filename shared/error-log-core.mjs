@@ -7,7 +7,8 @@
  * Why it exists: structured error entries go to Netlify's function logs,
  * which are retained for at most days — too short to diagnose a slow-burning
  * production fault after the fact. persistError writes the same entry to the
- * Supabase `error_log` table (RLS, service-role only, 90-day pg_cron purge)
+ * Supabase `error_log` table (RLS, no table privileges for the app's key,
+ * written through the log_error RPC, 90-day pg_cron purge)
  * so `./logs.sh errors` can read it weeks later.
  *
  * The sink must never hurt the request it is reporting on: every path out of
@@ -18,6 +19,35 @@
  *
  * @module shared/error-log-core
  */
+
+/**
+ * The Supabase URL and the key the deployed app authenticates with.
+ *
+ * SUPABASE_PUBLISHABLE_KEY is preferred. It maps to the `anon` role, which
+ * can do exactly three things in this project: execute check_rate_limits,
+ * log_error and status_summary. It cannot read or write a table. The app
+ * needs nothing more, and both functions share one environment with a
+ * Chromium that renders attacker-chosen pages — so whatever key is here is
+ * the key a renderer escape would get.
+ *
+ * SUPABASE_SECRET_KEY (service role, bypasses RLS) is the fallback for a
+ * deployment that has not switched yet. It belongs in the operator's local
+ * .env for ./logs.sh, not in the hosting environment.
+ *
+ * @param {Record<string, string | undefined> | undefined} env
+ * @returns {{ url: string, key: string, restricted: boolean } | null}
+ */
+export function supabaseCredentials(env) {
+  const url = env?.SUPABASE_URL;
+  if (!url) return null;
+  if (env.SUPABASE_PUBLISHABLE_KEY) {
+    return { url, key: env.SUPABASE_PUBLISHABLE_KEY, restricted: true };
+  }
+  if (env.SUPABASE_SECRET_KEY) {
+    return { url, key: env.SUPABASE_SECRET_KEY, restricted: false };
+  }
+  return null;
+}
 
 /**
  * The error_log columns a caller may set. Anything else a caller passes is
@@ -198,8 +228,12 @@ function toRow(entry) {
 }
 
 /**
- * Inserts one error_log row over PostgREST. Resolves true when the row
- * landed, false otherwise; never throws and never rejects.
+ * Inserts one error_log row through the log_error RPC. Resolves true when
+ * the row landed, false otherwise; never throws and never rejects.
+ *
+ * An RPC rather than a table insert so the restricted key needs no table
+ * privilege at all: the function is SECURITY DEFINER, takes the same
+ * allow-listed columns toRow() builds, and re-applies the length caps.
  *
  * @param {ErrorLogEntry} entry
  * @param {{
@@ -211,11 +245,11 @@ function toRow(entry) {
  * @returns {Promise<boolean>}
  */
 export async function persistError(entry, { env, fetchImpl = globalThis.fetch, timeoutMs = 1500, log }) {
-  const url = env?.SUPABASE_URL;
-  const secretKey = env?.SUPABASE_SECRET_KEY;
-  if (!url || !secretKey) return false;
+  const credentials = supabaseCredentials(env);
+  if (!credentials) return false;
+  const { url, key } = credentials;
 
-  const endpoint = `${url.replace(/\/+$/, "")}/rest/v1/error_log`;
+  const endpoint = `${url.replace(/\/+$/, "")}/rest/v1/rpc/log_error`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -223,18 +257,17 @@ export async function persistError(entry, { env, fetchImpl = globalThis.fetch, t
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        apikey: secretKey,
-        Authorization: `Bearer ${secretKey}`,
-        Prefer: "return=minimal",
+        apikey: key,
+        Authorization: `Bearer ${key}`,
       },
-      body: JSON.stringify(toRow(entry)),
+      body: JSON.stringify({ p_row: toRow(entry) }),
       signal: controller.signal,
     });
     if (!res.ok) {
       log?.({
         level: "error",
         event: "error_log_store_error",
-        error: `error_log insert returned HTTP ${res.status}`,
+        error: `log_error returned HTTP ${res.status}`,
       });
       return false;
     }

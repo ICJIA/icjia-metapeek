@@ -13,11 +13,99 @@ scrutiny in every scan.
 
 | Date | Scan | Headline result |
 |------|------|-----------------|
+| [2026-12-14](#scan--2026-12-14--residual-items-closed-0210) | Residual items closed | O-1, O-2, O-6, O-9 closed; two new findings fixed (connections to any port; `http://` og:image misreported as unreachable). **0.21.0** |
 | [2026-12-12](#scan--2026-12-12--full-red-team--blue-team-audit-0190) | Full red team / blue team audit | 0 critical, 4 high, 5 medium, 12 low/info — **21 fixed in 0.19.0**, 10 residual items open or accepted. Stale unsandboxed Chromium; audit drift with the CI watchdog disabled; rate limiter failed open on a NUL byte; quadratic regexes and a parser memory blowup on hostile HTML |
 | [2026-08-24](#scan--2026-08-24--dependency-drift-sweep--proxy-hardening) | Dependency drift sweep + proxy hardening | 67 advisories (3 critical / 33 high) → **3 accepted, 0 actionable**; SPA renderer DNS-pinned; OG-image runtime removed; **found and fixed a 2-month-old production 502 on `/api/analyze`** (DR-08); CI audit added |
 | [2026-07-17](#scan--2026-07-17--rate-limiting-was-never-active-rt-10-realized) | RT-10 realized in production | Rate limiting was **never active**; app-level enforcement shipped in 0.15.0 |
 | [2026-05-26](#scan--2026-05-26--supply-chain-cves--header-baseline) | Supply-chain CVEs + header baseline | 3 CVEs pinned out, CSP/COOP/CORP/Permissions-Policy hardened, yarn → pnpm |
 | [2026-03-26](#scan--2026-03-26--full-red-team--blue-team-audit) | Full red team / blue team audit | 0 critical, 3 high, 5 medium, 4 low. Posture: **GOOD** |
+
+---
+
+## Scan — 2026-12-14 — Residual items closed (0.21.0)
+
+**Scope:** The residual list from the 2026-12-12 audit, plus a fresh read of both fetchers.
+**Result:** Four residual items closed (O-1, O-2, O-6, O-9), two new findings fixed (FU-01, FU-02).
+
+### FU-01 — Both fetchers connected to any port (Low)
+
+**Finding.** `validateUrl` and `validateUrlForSpa` checked the scheme and the address but not the
+port. `https://host:6379/` was accepted, so MetaPeek would open a TLS connection to any port of any
+public host on a stranger's behalf — a slow port scanner carrying MetaPeek's address.
+**Why low.** HTTPS-only: a non-TLS service answers with a handshake failure, and the response is
+never returned. What leaks is open/closed/filtered, through timing and the error.
+**Mitigation.** One allow-list in `shared/ssrf-core.mjs` — 80, 443, 8080, 8443 — applied by both
+fetchers, on every redirect hop, to declared sitemaps and to the image probe. It runs after the
+address rules so an internal target is still logged as internal.
+
+### FU-02 — `http://` og:image reported as unreachable (Medium, correctness)
+
+**Finding.** `probeImageUrl` called the same `validateUrl` as the main fetch. In production that
+rule is HTTPS-only, so an `http://` image failed validation before any request was made, the probe
+returned `reachable: false`, and the score gate capped the page at F with "og:image URL is not
+reachable". Development allows `http://`, so no test saw it.
+**Mitigation.** `validateUrl(url, { allowHttp: true })`, used by the probe only. The probe returns a
+status code and a content type and never the body, so plain HTTP adds nothing an attacker can read;
+private ranges, ports and DNS pinning apply unchanged. A refused port now yields "unknown", which
+never penalizes.
+
+### O-1 — The app no longer needs the service-role key
+
+**What was wrong.** Netlify gives every function of a site the same environment. The service-role
+key the Nitro server used for rate limiting was therefore also in the environment of `fetch-spa`,
+which runs Chromium with `--no-sandbox` on attacker-chosen pages. Giving only the renderer a
+smaller key — the original recommendation — was not possible: there is one environment.
+**What changed.** The whole app moved to the smaller key. Everything it does in the database is
+already a `SECURITY DEFINER` function, except the `error_log` insert, which became one
+(`log_error`). `anon` — the role behind the publishable key — was granted `EXECUTE` on
+`check_rate_limits`, `log_error` and `status_summary`, and holds no table privilege. Verified
+against the live project with the publishable key: the three functions work; `SELECT`, `INSERT` and
+`DELETE` on all three tables return `42501`.
+**What a leaked publishable key can do.** Spend the rate-limit budget (the API answers 503 until
+the window resets), write junk log rows, read the aggregates `/api/status` already publishes. It
+cannot read `request_log` or `error_log`, delete rows, or lower a counter. `check_rate_limits` now
+rejects more than 8 checks, keys over 200 characters, and windows or limits outside what the tier
+table could produce, so the table cannot be flooded with arbitrary keys in one call.
+**Also.** Chromium is launched with a scrubbed environment. That is a speed bump — code running as
+the same user can read the parent process — which is why the boundary is the key's privileges.
+**Still required.** The secret key must be removed from the Netlify environment after 0.21.0 is
+live. Until then the fallback keeps it loaded and O-1 is mitigated, not closed.
+
+### O-2 — The renderer loads other hosts, through a validating proxy
+
+**What was wrong.** `--host-resolver-rules="MAP <target> <ip>, MAP * ~NOTFOUND"` was safe and made
+the renderer useless for most real SPAs. Resolver rules are fixed at launch; they cannot judge a
+host nobody knew about until the page asked for it.
+**What changed.** Chromium is launched with `--proxy-server` pointing at a CONNECT proxy on
+loopback inside the function, `--proxy-bypass-list=<-loopback>`, and
+`--host-resolver-rules="MAP * ~NOTFOUND , EXCLUDE 127.0.0.1"`. The proxy validates each hostname
+with the function that validates the typed URL, caches one answer per host, and connects to that
+address.
+**The traps, each tested against a local Chromium 160.**
+- Chromium bypasses any proxy for `localhost`, `127.0.0.0/8`, `[::1]` and `169.254.0.0/16` by
+  default. On Lambda that is the runtime API (`127.0.0.1:9001`) and the metadata address.
+  `<-loopback>` removes the exemption; the proxy then refuses them. With a listener on loopback and
+  a page trying `fetch()` and top-level navigation to it by four spellings: zero connections.
+- The resolver exclusion for `127.0.0.1` is required — without it Chromium cannot reach the proxy
+  (`ERR_PROXY_CONNECTION_FAILED`). It is safe only because of the previous point.
+- Plain HTTP would make the proxy a request forwarder. It answers 405; the renderer is HTTPS-only.
+- QUIC does not traverse an HTTP proxy: disabled. WebRTC was already disabled (RB-10).
+**New exposure, accepted.** A rendered page can now cause requests to arbitrary *public* hosts.
+That is what rendering a page means; it is bounded by 30 hosts, 150 connections, 30 MB and the
+12-second page timeout per render, and by the SPA rate limits (1/min, 10/day per address; 50/day
+site-wide).
+
+### O-6 — `/api/ai-check` logs like the other routes
+
+Blocked requests persist to `error_log` (`level security`), handler faults persist with their
+stack, and successes go to the function log with the route name.
+
+### Verification
+
+- 437 unit, security and integration tests and 11 Playwright end-to-end tests pass; lint,
+  typecheck and the production build are clean; `pnpm audit` reports no known vulnerabilities.
+- Renderer: the real handler against a local Chromium 160 (see O-2). On Lambda: see the release
+  notes for what was exercised on the Deploy Preview.
 
 ---
 
@@ -211,12 +299,12 @@ Each is described in full in the table above; the notable details:
 
 | ID | Item | Status |
 |----|------|--------|
-| O-1 | `SUPABASE_SECRET_KEY` (service role) is in the renderer's environment. A Chromium escape still reads it. Give `fetch-spa` a dedicated Postgres role limited to `check_rate_limits` and `INSERT` on `error_log`. | **Open** — recommended next |
-| O-2 | The renderer blocks every hostname except the target, so apex→www redirects and SPAs that load bundles from a CDN host fail to render. Lifting it safely needs per-host validation and pinning. | **Open** (functional) |
+| O-1 | `SUPABASE_SECRET_KEY` (service role) is in the renderer's environment. A Chromium escape still reads it. Give `fetch-spa` a dedicated Postgres role limited to `check_rate_limits` and `INSERT` on `error_log`. | **Fixed in 0.21.0** — the whole app runs on a key limited to three functions; closed once the secret key is removed from the hosting environment. See the 2026-12-14 scan |
+| O-2 | The renderer blocks every hostname except the target, so apex→www redirects and SPAs that load bundles from a CDN host fail to render. Lifting it safely needs per-host validation and pinning. | **Closed in 0.21.0** — validating egress proxy. See the 2026-12-14 scan |
 | O-3 | CLI: validates DNS, then `urlopen` resolves again (rebinding window, blind); newlines in page values can spoof output lines; sitemap mode has no URL cap. | **Open** — low |
 | O-4 | Denied requests still write `request_log` rows; a flood grows the table (indexed on `at`; 90-day purge). | **Accepted** |
 | O-5 | Four or more addresses can still exhaust the global daily budget (RB-06). | **Accepted** — spend ceiling by design |
-| O-6 | `/api/ai-check` writes no success/error log rows of its own (the limiter's `request_log` row still records it). | **Open** — low |
+| O-6 | `/api/ai-check` writes no success/error log rows of its own (the limiter's `request_log` row still records it). | **Closed in 0.21.0** |
 | O-7 | Netlify environment-variable scopes were not checked. If the Supabase variables are production-only, Deploy Previews run on the memory-only limiter. | **To verify** |
 | O-8 | CSP keeps `'unsafe-inline'` and `img-src *` (RT-02, RT-08). | **Accepted** — unchanged |
 | O-9 | 5 moderate advisories remain in the production tree with no in-range fix (`css-what` via cheerio; `minimatch` via Nuxt tooling), plus `image-size` CVE-2025-71329/71330 on the ignore list. None is reachable with attacker input at runtime. | **Closed 2026-12-14 (0.20.2)** — `css-what` → 8.1.0, `glob` → 14.0.9 and `minimatch` → 11.0.12 pinned via `pnpm.overrides`; `image-size` had already left the tree, so the ignore list was removed. `pnpm audit` reports no known vulnerabilities |

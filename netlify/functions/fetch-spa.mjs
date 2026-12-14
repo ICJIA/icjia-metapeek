@@ -7,10 +7,15 @@
  * POST /.netlify/functions/fetch-spa  { url: string }
  *
  * Security:
- * - Full SSRF validation before Chromium launches (private IP, hostname, protocol)
- * - Chromium DNS pinned: the target hostname maps to the IP validated here
- *   (closing the DNS-rebinding TOCTOU window) and every other hostname
- *   resolves to NOTFOUND (--host-resolver-rules)
+ * - Full SSRF validation before Chromium launches (private IP, hostname,
+ *   protocol, port). HTTPS only, in every environment.
+ * - Chromium resolves nothing and connects nowhere itself: every request
+ *   goes through a loopback CONNECT proxy in this process
+ *   (shared/egress-proxy.mjs) that applies the same validation to each
+ *   hostname the page asks for and connects to the address it validated.
+ *   That is what lets a real SPA load its bundle from a CDN host or follow
+ *   an apex → www redirect without opening a path to internal addresses.
+ * - Chromium is launched without this function's secrets in its environment
  * - No credentials, no cookies, no local storage
  * - Page timeout (12s) + function timeout (26s on Netlify Pro)
  * - Rate limited in-function (shared/rate-limit-core.mjs, Supabase-backed)
@@ -34,7 +39,8 @@ import {
   redactUrlSecrets,
   classifyBlockReason,
 } from "../../shared/error-log-core.mjs";
-import { isPrivateIp, isPrivateIpv6 } from "../../shared/ssrf-core.mjs";
+import { isPrivateIp, isPrivateIpv6, isAllowedPort } from "../../shared/ssrf-core.mjs";
+import { startEgressProxy } from "../../shared/egress-proxy.mjs";
 import { extractHead, extractBodySnippet } from "../../shared/html-extract.mjs";
 
 // ═══════════════════════════════════════════════════════════
@@ -116,15 +122,46 @@ export async function validateUrlForSpa(input) {
     return { ok: false, reason: "Invalid URL format" };
   }
 
-  // HTTPS only in production
-  const allowedProtocols = process.env.NODE_ENV === "production"
-    ? ["https:"]
-    : ["https:", "http:"];
-  if (!allowedProtocols.includes(parsed.protocol)) {
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
     return { ok: false, reason: `Protocol not allowed: ${parsed.protocol}` };
   }
 
-  const hostname = parsed.hostname.toLowerCase();
+  // Address rules first, so a probe of an internal address is reported and
+  // logged as exactly that, whatever scheme or port it names.
+  const host = await validateHostForSpa(parsed.hostname);
+  if (!host.ok) return host;
+
+  // HTTPS only, in every environment: the egress proxy tunnels TLS and
+  // refuses to forward plain HTTP, so an http:// page could never render.
+  if (parsed.protocol !== "https:") {
+    return {
+      ok: false,
+      reason: "Protocol not allowed: http:. The JavaScript renderer only loads HTTPS pages.",
+    };
+  }
+
+  if (!isAllowedPort(parsed.port)) {
+    return { ok: false, reason: `Port ${parsed.port} is not allowed` };
+  }
+
+  return { ok: true, hostname: parsed.hostname, resolved: host.resolved };
+}
+
+/**
+ * The hostname half of the validation: blocked names, address literals, then
+ * DNS with every answer classified. Used for the URL the visitor typed and,
+ * through the egress proxy, for every other host the rendered page contacts
+ * — one rule for both, so a sub-resource can reach nothing the page itself
+ * could not.
+ *
+ * @param {string} rawHostname
+ * @returns {Promise<{ ok: true, resolved: { ipv4: string[], ipv6: string[] } } | { ok: false, reason: string }>}
+ */
+export async function validateHostForSpa(rawHostname) {
+  if (typeof rawHostname !== "string" || rawHostname.length === 0) {
+    return { ok: false, reason: "URL is required" };
+  }
+  const hostname = rawHostname.toLowerCase();
   if (BLOCKED_HOSTNAMES.has(hostname)) {
     return { ok: false, reason: "Internal addresses are not allowed" };
   }
@@ -141,7 +178,7 @@ export async function validateUrlForSpa(input) {
   let hasValid = false;
   const resolved = { ipv4: [], ipv6: [] };
   try {
-    const addrs4 = await dns.resolve4(parsed.hostname);
+    const addrs4 = await dns.resolve4(hostname);
     hasValid = true;
     for (const addr of addrs4) {
       if (isPrivateIp(addr)) {
@@ -152,7 +189,7 @@ export async function validateUrlForSpa(input) {
   } catch { /* may be IPv6-only */ }
 
   try {
-    const addrs6 = await dns.resolve6(parsed.hostname);
+    const addrs6 = await dns.resolve6(hostname);
     hasValid = true;
     for (const addr of addrs6) {
       if (isPrivateIpv6(addr)) {
@@ -163,41 +200,76 @@ export async function validateUrlForSpa(input) {
   } catch { /* may be IPv4-only */ }
 
   if (!hasValid) {
-    return { ok: false, reason: `Could not resolve hostname '${parsed.hostname}'` };
+    return { ok: false, reason: `Could not resolve hostname '${hostname}'` };
   }
 
-  return { ok: true, hostname: parsed.hostname, resolved };
+  return { ok: true, resolved };
 }
 
 /**
- * Picks the address Chromium should be pinned to: the first public IPv4,
- * else the first IPv6 in the [bracketed] form host-resolver-rules expects.
+ * Picks the address a connection is pinned to: the first public IPv4, else
+ * the first IPv6. IPv4 first because Lambda has no IPv6 route by default.
  *
  * @param {{ ipv4: string[], ipv6: string[] } | undefined} resolved
- * @returns {string | null}
+ * @returns {{ address: string, family: 4 | 6 } | null}
  */
 export function pickPinnedAddress(resolved) {
   if (!resolved) return null;
-  if (resolved.ipv4.length > 0) return resolved.ipv4[0];
-  if (resolved.ipv6.length > 0) return `[${resolved.ipv6[0]}]`;
+  if (resolved.ipv4.length > 0) return { address: resolved.ipv4[0], family: 4 };
+  if (resolved.ipv6.length > 0) return { address: resolved.ipv6[0], family: 6 };
   return null;
 }
 
 /**
- * Builds the --host-resolver-rules value that pins the target hostname to the
- * IP validated above and maps every other hostname to NOTFOUND. Chromium
- * applies MAP rules first-match-wins in listed order, so the pinned rule must
- * come before the wildcard. Pinning (rather than EXCLUDE-ing the target from
- * the wildcard) closes the DNS-rebinding TOCTOU window: without it, Chromium
- * would re-resolve the hostname at navigation time and a short-TTL attacker
- * could flip it to a private IP after validation.
+ * The launch flags that take the network away from Chromium and hand it to
+ * the egress proxy. Each one closes a specific way around the proxy:
  *
- * @param {string} hostname - Validated target hostname
- * @param {string} pinnedAddress - IP from pickPinnedAddress
- * @returns {string}
+ * - `--proxy-server`: every scheme goes to the loopback proxy.
+ * - `--proxy-bypass-list=<-loopback>`: Chromium sends localhost, 127.0.0.0/8,
+ *   [::1] and link-local addresses DIRECT by default, skipping any proxy.
+ *   This removes that exception, so a page asking for 127.0.0.1 (the Lambda
+ *   runtime API lives there) or 169.254.169.254 is judged by the proxy like
+ *   any other host — and refused.
+ * - `--host-resolver-rules`: Chromium resolves no name at all; only the
+ *   proxy's own address is exempt, because Chromium must reach it. If
+ *   something did slip past the proxy it would have nowhere to go.
+ * - `--disable-quic`: HTTP/3 is UDP and does not go through an HTTP proxy.
+ *
+ * @param {number} proxyPort - Loopback port of the egress proxy
+ * @returns {string[]}
  */
-export function buildHostResolverRules(hostname, pinnedAddress) {
-  return `MAP ${hostname} ${pinnedAddress}, MAP * ~NOTFOUND`;
+export function buildNetworkArgs(proxyPort) {
+  return [
+    `--proxy-server=http://127.0.0.1:${proxyPort}`,
+    "--proxy-bypass-list=<-loopback>",
+    "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1",
+    "--disable-quic",
+  ];
+}
+
+/**
+ * The environment Chromium is launched with: this function's, minus anything
+ * that looks like a credential. Chromium needs none of them, and a renderer
+ * that is compromised by the page it was sent to should not find the
+ * Supabase key, the API key or the Lambda role's AWS credentials in its own
+ * environment block.
+ *
+ * This is a speed bump, not a boundary — code running as this user can still
+ * read the parent process. The boundary is that the deployed key can do
+ * almost nothing (see supabaseCredentials in shared/error-log-core.mjs).
+ *
+ * @param {Record<string, string | undefined>} env
+ * @returns {Record<string, string>}
+ */
+export function chromiumEnv(env) {
+  /** @type {Record<string, string>} */
+  const out = {};
+  for (const [name, value] of Object.entries(env)) {
+    if (typeof value !== "string") continue;
+    if (/KEY|SECRET|TOKEN|PASSWORD|CREDENTIAL|SUPABASE|^NETLIFY_|^AWS_LAMBDA_RUNTIME_API$/i.test(name)) continue;
+    out[name] = value;
+  }
+  return out;
 }
 
 /**
@@ -385,8 +457,9 @@ export default async (req) => {
     });
   }
 
-  // Pin Chromium to the address validated above. No public address at all
-  // cannot normally happen after a successful validation, but stay defensive.
+  // The target is pinned to the address validated above. No public address
+  // at all cannot normally happen after a successful validation, but stay
+  // defensive.
   const pinnedAddress = pickPinnedAddress(validation.resolved);
   if (!pinnedAddress) {
     await reportFailure({
@@ -405,17 +478,32 @@ export default async (req) => {
 
   // ── Headless Chromium Rendering ────────────────────────
   let browser = null;
+  let proxy = null;
   try {
-    const executablePath = await chromium.executablePath(CHROMIUM_PACK_URL);
+    // Chromium's only route out. The target keeps the address validated
+    // above; every other host the page asks for is validated the same way,
+    // once, and pinned to that answer for the life of this render.
+    const targetHost = validation.hostname.toLowerCase();
+    proxy = await startEgressProxy({
+      resolveHost: async (hostname) => {
+        if (hostname === targetHost) return pinnedAddress;
+        const host = await validateHostForSpa(hostname);
+        return host.ok ? pickPinnedAddress(host.resolved) : null;
+      },
+    });
+
+    // A local Chromium (CHROMIUM_EXECUTABLE_PATH) makes the renderer
+    // runnable off Lambda — the Sparticuz binary is Linux x64 only, and its
+    // flags (single-process, no sandbox) are for that container.
+    const localExecutable = process.env.CHROMIUM_EXECUTABLE_PATH;
+    const executablePath =
+      localExecutable || (await chromium.executablePath(CHROMIUM_PACK_URL));
 
     browser = await puppeteer.launch({
+      env: chromiumEnv(process.env),
       args: [
-        ...chromium.args,
-        // RT: Pin the target hostname to its validated IP and block
-        // Chromium-level DNS for every other host. Prevents in-page JS from
-        // fetching internal IPs / cloud metadata, and prevents DNS rebinding
-        // on the target hostname itself (see buildHostResolverRules).
-        `--host-resolver-rules=${buildHostResolverRules(validation.hostname, pinnedAddress)}`,
+        ...(localExecutable ? [] : chromium.args),
+        ...buildNetworkArgs(proxy.port),
         "--disable-background-networking",
         "--disable-default-apps",
         "--disable-extensions",
@@ -424,10 +512,11 @@ export default async (req) => {
         "--metrics-recording-only",
         "--no-first-run",
         "--mute-audio",
-        // WebRTC is the one network path that ignores host-resolver-rules: an
-        // ICE server given as an IP literal (stun:10.0.0.5:3478) gets a UDP
-        // packet from this function. Forbid non-proxied UDP; RTCPeerConnection
-        // itself is removed from the page below as a second layer.
+        // WebRTC is the one network path that ignores both the proxy and
+        // the resolver rules: an ICE server given as an IP literal
+        // (stun:10.0.0.5:3478) gets a UDP packet from this function. Forbid
+        // non-proxied UDP; RTCPeerConnection itself is removed from the page
+        // below as a second layer.
         "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
         "--webrtc-ip-handling-policy=disable_non_proxied_udp",
       ],
@@ -486,6 +575,16 @@ export default async (req) => {
     ).catch(() => {
       // Some pages may never have these — that's fine, we'll extract what we can
     });
+
+    // The proxy answers a plain-HTTP request with an empty 405, which would
+    // otherwise be "rendered" as a blank page with no tags. Say what
+    // happened instead.
+    if (!page.url().startsWith("https://")) {
+      throw Object.assign(
+        new Error(`Redirected to a non-HTTPS page: ${page.url().slice(0, 200)}`),
+        { userMessage: "The page redirected to a non-HTTPS address, which the JavaScript renderer does not load.", status: 400 },
+      );
+    }
 
     // Extract the rendered HTML
     // page.content() has no timeout of its own: a page that busy-loops after
@@ -550,6 +649,14 @@ export default async (req) => {
     } else if (message.includes("net::ERR_CONNECTION_REFUSED")) {
       userMessage = "Connection refused by target server";
       status = 502;
+    } else if (message.includes("net::ERR_TUNNEL_CONNECTION_FAILED")) {
+      // The egress proxy refused the tunnel: the page (or a redirect from
+      // it) pointed at an address MetaPeek does not connect to.
+      userMessage = "The page redirected to an address MetaPeek does not connect to";
+      status = 400;
+    } else if (error && typeof error === "object" && "userMessage" in error) {
+      userMessage = String(error.userMessage);
+      status = Number(error.status) || 502;
     }
 
     // The row keeps the real internal message + stack; the response keeps
@@ -573,6 +680,9 @@ export default async (req) => {
   } finally {
     if (browser) {
       await browser.close().catch(() => {});
+    }
+    if (proxy) {
+      await proxy.close().catch(() => {});
     }
   }
 };

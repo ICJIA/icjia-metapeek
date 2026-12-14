@@ -12,6 +12,7 @@ import {
   fetchWithRedirects,
   fetchTextFollowingRedirects,
   fetchTextResult,
+  probeImageUrl,
 } from "../../server/utils/fetcher";
 import { validateUrl } from "../../server/utils/proxy";
 
@@ -428,5 +429,65 @@ describe("fetchWithRedirects — X-Robots-Tag", () => {
     expect(
       (await fetchWithRedirects("https://example.com/", ADDRESSES)).xRobotsTag,
     ).toBeNull();
+  });
+});
+
+describe("probeImageUrl", () => {
+  const head = (statusCode: number, contentType?: string) => ({
+    statusCode,
+    headers: contentType ? { "content-type": contentType } : {},
+    body: makeBody([]).body,
+  });
+
+  it("validates with http:// allowed — an http og:image is a working og:image", async () => {
+    // Before 0.21.0 the probe reused the HTTPS-only rule, so in production
+    // an http:// image was never requested, reported "not reachable", and
+    // that verdict capped the page's grade at F.
+    requestMock.mockResolvedValueOnce(head(200, "image/png"));
+    const result = await probeImageUrl("http://example.com/card.png");
+
+    expect(vi.mocked(validateUrl)).toHaveBeenLastCalledWith(
+      "http://example.com/card.png",
+      { allowHttp: true },
+    );
+    expect(result).toEqual({ reachable: true, contentType: "image/png" });
+  });
+
+  it("reports unknown, not unreachable, when only the port is refused", async () => {
+    vi.mocked(validateUrl).mockResolvedValueOnce({
+      ok: false,
+      code: "port",
+      reason: "Port 9000 is not allowed.",
+    });
+    expect(await probeImageUrl("https://example.com:9000/card.png")).toEqual({});
+    expect(requestMock).not.toHaveBeenCalled();
+  });
+
+  it("reports unreachable for a private or unresolvable address", async () => {
+    vi.mocked(validateUrl).mockResolvedValueOnce({
+      ok: false,
+      reason: "URL resolves to a private or reserved address.",
+    });
+    expect(await probeImageUrl("https://intranet.example/card.png")).toEqual({
+      reachable: false,
+    });
+    expect(requestMock).not.toHaveBeenCalled();
+  });
+
+  it("reports unreachable on a 4xx and falls back to GET when HEAD is refused", async () => {
+    requestMock.mockResolvedValueOnce(head(404));
+    expect((await probeImageUrl("https://example.com/missing.png")).reachable).toBe(false);
+
+    requestMock.mockResolvedValueOnce(head(405)).mockResolvedValueOnce(head(206, "image/jpeg"));
+    expect(await probeImageUrl("https://example.com/card.jpg")).toEqual({
+      reachable: true,
+      contentType: "image/jpeg",
+    });
+    expect(requestMock.mock.calls.at(-1)![1].method).toBe("GET");
+  });
+
+  it("returns unknown when the probe itself fails", async () => {
+    requestMock.mockRejectedValueOnce(new Error("socket hang up"));
+    expect(await probeImageUrl("https://example.com/card.png")).toEqual({});
   });
 });

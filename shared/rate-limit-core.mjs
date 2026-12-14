@@ -14,7 +14,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { cleanText, redactUrlSecrets } from "./error-log-core.mjs";
+import { cleanText, redactUrlSecrets, supabaseCredentials } from "./error-log-core.mjs";
 
 /**
  * @typedef {{ perMinute: number, perDay: number }} TierLimits
@@ -275,12 +275,15 @@ export async function checkRateLimit({ ip, targetUrl, config, scope, env, memory
   const tier = resolveTier(targetUrl, config.trustedSuffixes);
   const checks = buildChecks({ ip, tier, limits: config, scope });
 
-  const url = env?.SUPABASE_URL;
-  const secretKey = env?.SUPABASE_SECRET_KEY;
+  const credentials = supabaseCredentials(env);
 
-  if (url && secretKey) {
+  if (credentials) {
     try {
-      const store = createSupabaseStore({ url, secretKey, fetchImpl });
+      const store = createSupabaseStore({
+        url: credentials.url,
+        secretKey: credentials.key,
+        fetchImpl,
+      });
       // Every field here is attacker-supplied. It is redacted (credentials
       // for the TARGET site must not sit in request_log for 90 days) and
       // stripped of characters Postgres rejects — see cleanText.

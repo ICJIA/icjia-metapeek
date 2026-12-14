@@ -8,7 +8,7 @@
 
 import { URL } from "node:url";
 import dns from "node:dns/promises";
-import { isPrivateIp, isPrivateIpv6 } from "#shared/ssrf-core.mjs";
+import { isPrivateIp, isPrivateIpv6, isAllowedPort } from "#shared/ssrf-core.mjs";
 import { extractHead, extractBodySnippet } from "#shared/html-extract.mjs";
 import metapeekConfig from "../../metapeek.config";
 
@@ -31,6 +31,12 @@ export interface ValidationResult {
   ok: boolean;
   /** Human-readable reason when validation fails */
   reason?: string;
+  /**
+   * Set when the failure says nothing about whether the URL works for anyone
+   * else: "port" means MetaPeek declines to connect, not that the address is
+   * private or dead. Callers that report reachability must treat it as unknown.
+   */
+  code?: "port";
   /** Resolved public IP addresses, available when validation succeeds (used for DNS pinning) */
   resolvedAddresses?: ResolvedAddresses;
 }
@@ -57,9 +63,21 @@ const BLOCKED_HOSTNAMES = new Set([
  * 1. URL format and structure (must parse as valid URL)
  * 2. Protocol whitelist (HTTPS only in production, HTTP allowed in dev)
  * 3. Blocked hostnames (localhost, metadata endpoints, etc.)
- * 4. DNS resolution to detect private IPs (RFC 1918, loopback, link-local)
+ * 4. Port allow-list (web ports only)
+ * 5. DNS resolution to detect private IPs (RFC 1918, loopback, link-local)
  */
-export async function validateUrl(input: string): Promise<ValidationResult> {
+export async function validateUrl(
+  input: string,
+  options: {
+    /**
+     * Accept http:// even in production. Only for requests whose response
+     * never reaches the caller — the og:image reachability probe, which
+     * reports a status and a content type and nothing else. Every other
+     * rule (private ranges, ports, DNS pinning) still applies.
+     */
+    allowHttp?: boolean;
+  } = {},
+): Promise<ValidationResult> {
   // Must be a non-empty string
   if (typeof input !== "string" || input.trim().length === 0) {
     return { ok: false, reason: "URL is required" };
@@ -90,8 +108,9 @@ export async function validateUrl(input: string): Promise<ValidationResult> {
   }
 
   // Protocol whitelist - HTTPS only in production, allow HTTP in dev
-  const allowedProtocols =
-    process.env.NODE_ENV === "production"
+  const allowedProtocols = options.allowHttp
+    ? ["https:", "http:"]
+    : process.env.NODE_ENV === "production"
       ? ["https:"]
       : metapeekConfig.proxy.allowHttpInDev
         ? ["https:", "http:"]
@@ -123,6 +142,16 @@ export async function validateUrl(input: string): Promise<ValidationResult> {
       ok: false,
       reason:
         "IP literal addresses are not allowed. Please use a hostname.",
+    };
+  }
+
+  // Web ports only. Checked after the address rules so an internal target
+  // is still reported (and logged) as internal, whatever port it names.
+  if (!isAllowedPort(parsed.port)) {
+    return {
+      ok: false,
+      code: "port",
+      reason: `Port ${parsed.port} is not allowed. MetaPeek only connects to ports 80, 443, 8080 and 8443.`,
     };
   }
 

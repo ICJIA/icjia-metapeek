@@ -41,8 +41,8 @@ afterEach(() => {
 function insertedRow(): Record<string, unknown> {
   expect(fetchMock).toHaveBeenCalledTimes(1);
   const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
-  expect(url).toBe("https://stub.supabase.co/rest/v1/error_log");
-  return JSON.parse(String(init.body));
+  expect(url).toBe("https://stub.supabase.co/rest/v1/rpc/log_error");
+  return JSON.parse(String(init.body)).p_row;
 }
 
 describe("logger durable persistence", () => {
