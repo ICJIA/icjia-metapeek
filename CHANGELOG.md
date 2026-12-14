@@ -51,6 +51,16 @@ A full axe-core (WCAG 2.1 AA) accessibility audit was performed on 2026-03-26 us
 
 ---
 
+## [0.23.0] - 2026-12-14
+
+### Added
+
+- **"Why do I need this?" page (`/why`)**, linked from the header (a "?" icon on small screens) and the footer. An infographic-style explainer for non-technical managers and new ICJIA web developers: how a link preview is built and cached, how much of the web is missing share and search tags, and where MetaPeek fits. Every figure is cited to its source (Pew Research, HTTP Archive Web Almanac 2024/2025, Meta for Developers). Dark by default, prerendered, and covered by an axe test in both color modes.
+
+### Changed
+
+- Header on small screens: smaller logo and wordmark, Beta badge hidden below `sm`, so the new link fits at 360 px.
+
 ## [0.22.0] - 2026-12-14
 
 Fixes from the red team / blue team audit of 2026-12-14. Full write-up: [SECURITY-AUDIT.md](SECURITY-AUDIT.md#scan--2026-12-14--full-red-team--blue-team-audit-0220).

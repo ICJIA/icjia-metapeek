@@ -143,6 +143,8 @@ export default defineNuxtConfig({
   // CORS configuration for the /api/* proxy endpoints (SSR/serverless).
   routeRules: {
     "/": { prerender: true },
+    // Static explainer page ("Why do I need this?"), linked from the header.
+    "/why": { prerender: true },
     // Static shell from the CDN; the data is fetched client-side from
     // /api/status (itself CDN-cached 60s), so a page view costs no
     // function invocation and the numbers stay live. robots:false keeps the

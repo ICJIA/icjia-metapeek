@@ -716,7 +716,7 @@ const exportAsHtml = () => {
       <div class="max-w-6xl mx-auto px-4 sm:px-6">
         <div class="flex items-center justify-between h-20 sm:h-24">
           <button
-            class="flex items-center gap-4 cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500 rounded-lg p-1 -m-1"
+            class="flex items-center gap-3 sm:gap-4 min-w-0 cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500 rounded-lg p-1 -m-1"
             title="Reset and start over"
             @click="resetAll"
           >
@@ -729,15 +729,15 @@ const exportAsHtml = () => {
               alt="ICJIA Logo"
               width="250"
               height="175"
-              class="h-12 sm:h-14 w-auto"
+              class="h-10 sm:h-14 w-auto"
             >
             <div class="text-left">
               <div class="flex items-center gap-2">
-                <span class="text-2xl sm:text-3xl font-extrabold tracking-tight"
+                <span class="text-xl sm:text-3xl font-extrabold tracking-tight"
                   >MetaPeek</span
                 >
                 <span
-                  class="px-1.5 py-0.5 text-[10px] font-medium bg-blue-100 dark:bg-blue-900/50 text-blue-700 dark:text-blue-300 rounded"
+                  class="hidden sm:inline px-1.5 py-0.5 text-[10px] font-medium bg-blue-100 dark:bg-blue-900/50 text-blue-700 dark:text-blue-300 rounded"
                   >Beta</span
                 >
               </div>
@@ -747,7 +747,18 @@ const exportAsHtml = () => {
               >
             </div>
           </button>
-          <div class="flex items-center gap-1">
+          <div class="flex shrink-0 items-center sm:gap-1">
+            <NuxtLink
+              to="/why"
+              class="flex items-center gap-1.5 rounded-lg px-2.5 sm:px-3 min-h-[44px] min-w-[44px] justify-center text-sm font-semibold text-blue-700 dark:text-blue-400 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500"
+            >
+              <UIcon
+                name="i-heroicons-question-mark-circle"
+                class="w-5 h-5 shrink-0"
+                aria-hidden="true"
+              />
+              <span class="sr-only sm:not-sr-only">Why do I need this?</span>
+            </NuxtLink>
             <ClientOnly>
               <button
                 class="p-2.5 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500 min-w-[44px] min-h-[44px] flex items-center justify-center"
@@ -2124,6 +2135,11 @@ Tip: Right-click on your webpage → 'View Page Source' → Copy the <head> sect
               to="/status"
               class="underline hover:text-gray-900 dark:hover:text-gray-100 transition-colors inline-block py-2"
             >Status</NuxtLink>
+            <span>·</span>
+            <NuxtLink
+              to="/why"
+              class="underline hover:text-gray-900 dark:hover:text-gray-100 transition-colors inline-block py-2"
+            >Why MetaPeek?</NuxtLink>
             <span>·</span>
             <a
               href="https://github.com/ICJIA/icjia-metapeek"
