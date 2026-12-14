@@ -15,7 +15,78 @@ import {
   chromiumEnv,
   validateUrlForSpa,
   validateHostForSpa,
+  hardenChromiumArgs,
+  readPackTar,
+  CHROMIUM_PACK_SHA256,
 } from "../../netlify/functions/fetch-spa.mjs";
+
+/** One tar entry: a 512-byte header, then the data padded to 512. */
+function tarEntry(name: string, data: Buffer, type = "0"): Buffer {
+  const header = Buffer.alloc(512);
+  header.write(name, 0, "latin1");
+  header.write(data.length.toString(8).padStart(11, "0") + "\0", 124, "latin1");
+  header.write(type, 156, "latin1");
+  const padded = Buffer.alloc(Math.ceil(data.length / 512) * 512);
+  data.copy(padded);
+  return Buffer.concat([header, padded]);
+}
+const tarEnd = Buffer.alloc(1024);
+
+describe("hardenChromiumArgs — flags the bundled package turns on that we must not run with", () => {
+  it("removes the same-origin, mixed-content and site-isolation switches", () => {
+    expect(
+      hardenChromiumArgs([
+        "--no-sandbox",
+        "--disable-web-security",
+        "--allow-running-insecure-content",
+        "--disable-site-isolation-trials",
+        "--no-zygote",
+      ]),
+    ).toEqual(["--no-sandbox", "--no-zygote"]);
+  });
+
+  it("leaves none of them in the installed package's real argument list", async () => {
+    const { default: chromium } = await import("@sparticuz/chromium-min");
+    const args = hardenChromiumArgs(chromium.args);
+    expect(args.length).toBeGreaterThan(5);
+    for (const flag of [
+      "--disable-web-security",
+      "--allow-running-insecure-content",
+      "--disable-site-isolation-trials",
+    ]) {
+      expect(args.some((arg: string) => arg.startsWith(flag))).toBe(false);
+    }
+    // The ones Lambda needs are still there.
+    expect(args).toContain("--no-sandbox");
+  });
+});
+
+describe("readPackTar — only flat .br files leave the verified archive", () => {
+  it("lists the files of a well-formed pack", () => {
+    const tar = Buffer.concat([
+      tarEntry("chromium.br", Buffer.from("binary")),
+      tarEntry("fonts.tar.br", Buffer.from("fonts!")),
+      tarEnd,
+    ]);
+    const files = readPackTar(tar);
+    expect(files.map((f) => f.name)).toEqual(["chromium.br", "fonts.tar.br"]);
+    expect(files[0]!.data.toString()).toBe("binary");
+  });
+
+  it("refuses a path, a link, or an unexpected name", () => {
+    for (const name of ["../chromium.br", "bin/chromium.br", "/tmp/chromium.br", "chromium", ".br"]) {
+      expect(() => readPackTar(Buffer.concat([tarEntry(name, Buffer.from("x")), tarEnd]))).toThrow();
+    }
+    expect(() =>
+      readPackTar(Buffer.concat([tarEntry("chromium.br", Buffer.alloc(0), "2"), tarEnd])),
+    ).toThrow(/entry type/);
+  });
+
+  it("refuses a truncated archive", () => {
+    const whole = tarEntry("chromium.br", Buffer.alloc(2048, 1));
+    expect(() => readPackTar(whole.subarray(0, 1024))).toThrow(/truncated/);
+  });
+});
 
 describe("pickPinnedAddress", () => {
   it("prefers the first IPv4 address when both families resolved", () => {
@@ -197,6 +268,33 @@ describe("Chromium binary pin", () => {
     expect(source).toContain(
       `/download/v${wanted}/chromium-v${wanted}-pack.x64.tar`,
     );
+  });
+
+  it("pins the pack by checksum, with no environment override", async () => {
+    const { readFile } = await import("node:fs/promises");
+    const { resolve } = await import("node:path");
+    const source = await readFile(
+      resolve(import.meta.dirname, "../../netlify/functions/fetch-spa.mjs"),
+      "utf8",
+    );
+    expect(CHROMIUM_PACK_SHA256).toMatch(/^[0-9a-f]{64}$/);
+    expect(source).not.toContain("process.env.CHROMIUM_PACK_URL");
+    expect(source).toContain("digest !== CHROMIUM_PACK_SHA256");
+    // The package's own downloader does no verification: it must not be used.
+    expect(source).not.toMatch(/executablePath\(CHROMIUM_PACK_URL\)/);
+  });
+
+  it("launches over a pipe, blocks popups, and filters the package's flags", async () => {
+    const { readFile } = await import("node:fs/promises");
+    const { resolve } = await import("node:path");
+    const source = await readFile(
+      resolve(import.meta.dirname, "../../netlify/functions/fetch-spa.mjs"),
+      "utf8",
+    );
+    expect(source).toContain("pipe: true");
+    expect(source).toContain('"--block-new-web-contents"');
+    expect(source).toContain("hardenChromiumArgs(chromium.args)");
+    expect(source).not.toMatch(/\.\.\.chromium\.args/);
   });
 
   it("uses one SSRF address classifier for both fetchers", async () => {

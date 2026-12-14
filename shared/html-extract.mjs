@@ -176,6 +176,8 @@ function isJsonLdScript(openTag) {
   return type !== null && type.trim().toLowerCase() === "application/ld+json";
 }
 
+const MAX_STRIP_PASSES = 6;
+
 /**
  * Extracts the contents of `<head>` with every executable script removed
  * (JSON-LD structured data is kept), prefixed with the document's `<html …>`
@@ -188,7 +190,22 @@ export function extractHead(html) {
   const headEl = sliceElement(html, "head");
   if (!headEl) return "";
 
-  let head = stripElements(headEl.inner, "script", isJsonLdScript);
+  // One pass is not enough: removing an element can join the text on either
+  // side of it into a new tag (`<scr<script></script>ipt>`). Strip until the
+  // text stops changing. Each pass is linear and a page gets a fixed number
+  // of them; one that is still producing script tags after that is hostile
+  // and yields no head at all.
+  let head = headEl.inner;
+  let stable = false;
+  for (let pass = 0; pass < MAX_STRIP_PASSES; pass++) {
+    const next = stripElements(head, "script", isJsonLdScript);
+    if (next.length === head.length) {
+      stable = true;
+      break;
+    }
+    head = next;
+  }
+  if (!stable) return "";
 
   const htmlTag = findOpenTag(html, "html", 0);
   if (htmlTag) {

@@ -120,6 +120,9 @@ export function cleanText(value, cap) {
   return s.length > 0 ? s : undefined;
 }
 
+/** Longest input redactUrlSecrets will parse; longer input is truncated. */
+const MAX_REDACT_INPUT = 4096;
+
 /**
  * Redacts sensitive query-param values in a URL. Unparseable input is
  * returned truncated rather than dropped — a malformed URL is still signal.
@@ -128,6 +131,9 @@ export function cleanText(value, cap) {
  * @returns {string}
  */
 export function redactUrlSecrets(url) {
+  // No valid target is longer than 2,048 characters; this function runs on
+  // raw request input, before any length check, so it bounds its own work.
+  if (url.length > MAX_REDACT_INPUT) return url.slice(0, 100) + "...";
   try {
     const parsed = new URL(url);
     // Basic-auth userinfo is a credential for the TARGET site — never store
@@ -137,14 +143,24 @@ export function redactUrlSecrets(url) {
     // The fragment never reaches a server, but OAuth implicit flows put
     // access tokens there (#access_token=…) — it has no diagnostic value.
     parsed.hash = "";
-    for (const key of new Set(parsed.searchParams.keys())) {
-      if (
+    // One pass into a fresh query string. searchParams.set() rewrites the
+    // whole query each time it is called, so redacting n parameters one by
+    // one was O(n²): 20,000 of them took 22 seconds, before the limiter ran.
+    const rebuilt = new URLSearchParams();
+    const redacted = new Set();
+    for (const [key, value] of parsed.searchParams) {
+      const sensitive =
         SENSITIVE_PARAMS.has(key.toLowerCase()) ||
-        SENSITIVE_PARAM_PATTERN.test(key)
-      ) {
-        parsed.searchParams.set(key, "[REDACTED]");
+        SENSITIVE_PARAM_PATTERN.test(key);
+      if (!sensitive) {
+        rebuilt.append(key, value);
+      } else if (!redacted.has(key)) {
+        // Repeats of a sensitive name collapse to one entry, as before.
+        redacted.add(key);
+        rebuilt.append(key, "[REDACTED]");
       }
     }
+    if (redacted.size > 0) parsed.search = rebuilt.toString();
     return parsed.toString();
   } catch {
     return url.length > 100 ? url.slice(0, 100) + "..." : url;
