@@ -24,7 +24,7 @@ finding, why it mattered in this codebase, and what was done about it — in
 ### Current status
 
 - `pnpm audit --prod --audit-level high` → **exits clean**
-- 2 advisories have no upstream patch (`image-size` CVE-2025-71329/71330) and are listed explicitly in `pnpm.auditConfig.ignoreCves`; 5 moderate advisories remain with no in-range fix. None is reachable with attacker input — see SECURITY-AUDIT.md O-9
+- `pnpm audit` (all severities, production and development) → **no known vulnerabilities** as of 0.20.2; nothing is on an ignore list
 - **395** unit, security, and integration tests pass (plus 11 Playwright e2e)
 - Production build succeeds with the Nitro netlify preset, prerender included
 - Re-checked automatically: `.github/workflows/audit.yml`, weekly and on every dependency change
@@ -46,6 +46,22 @@ A full axe-core (WCAG 2.1 AA) accessibility audit was performed on 2026-03-26 us
 | ARIA landmarks | PASS | Live regions properly nested in landmarks |
 
 **Tests:** 5 Playwright tests (3 axe-core scans + 2 keyboard navigation) — all passing with 0 violations.
+
+---
+
+## [0.20.2] - 2026-12-14
+
+### Security
+
+- **All 7 open Dependabot alerts cleared.** `pnpm audit` now reports no known vulnerabilities at any severity. Each package was a transitive dependency with no in-range fix, so each is pinned forward in `pnpm.overrides`:
+  - `css-what` 6.2.2 → 8.1.0 (via `cheerio`; 3 advisories). Not reachable before the fix either: every selector MetaPeek passes to cheerio is a literal in `shared/parser.ts`, never page or user input.
+  - `glob` 13.0.7 → 14.0.9 and `minimatch` 10.2.6 → 11.0.12 (via `@vue/test-utils` → `js-beautify`; 4 advisories). Development-only.
+- Removed `pnpm.auditConfig.ignoreCves`: `image-size` has left the dependency tree, so the two ignored CVEs no longer apply to anything. SECURITY-AUDIT.md O-9 is closed.
+
+### Documentation
+
+- README brought up to date: TypeScript 6.0, VueUse 15, `@nuxtjs/seo` 6.2 and pnpm (not Yarn) as the prerequisite; the `meta.og.*` shape in the API examples; `413`/`422` in the error table; the 503 window described as rolling; current project structure and test counts; the post-deploy rate-limit check.
+- Corrected the header comments in `server/api/fetch.post.ts` and `analyze.get.ts`, which still said rate limiting was done by Netlify.
 
 ---
 

@@ -219,7 +219,7 @@ Each is described in full in the table above; the notable details:
 | O-6 | `/api/ai-check` writes no success/error log rows of its own (the limiter's `request_log` row still records it). | **Open** — low |
 | O-7 | Netlify environment-variable scopes were not checked. If the Supabase variables are production-only, Deploy Previews run on the memory-only limiter. | **To verify** |
 | O-8 | CSP keeps `'unsafe-inline'` and `img-src *` (RT-02, RT-08). | **Accepted** — unchanged |
-| O-9 | 5 moderate advisories remain in the production tree with no in-range fix (`css-what` via cheerio; `minimatch` via Nuxt tooling), plus `image-size` CVE-2025-71329/71330 on the ignore list. None is reachable with attacker input at runtime. | **Accepted** — re-review weekly via CI |
+| O-9 | 5 moderate advisories remain in the production tree with no in-range fix (`css-what` via cheerio; `minimatch` via Nuxt tooling), plus `image-size` CVE-2025-71329/71330 on the ignore list. None is reachable with attacker input at runtime. | **Closed 2026-12-14 (0.20.2)** — `css-what` → 8.1.0, `glob` → 14.0.9 and `minimatch` → 11.0.12 pinned via `pnpm.overrides`; `image-size` had already left the tree, so the ignore list was removed. `pnpm audit` reports no known vulnerabilities |
 | O-10 | DNS validation runs outside the fetch deadline; pathologically deep element nesting can still throw in `.text()` (caught → 500). | **Accepted** — low |
 
 ### Blue team — what held under attack

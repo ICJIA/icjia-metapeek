@@ -3,7 +3,7 @@
  * enforces SSRF protection, fetches target HTML, and returns sanitized head/body snippets.
  *
  * POST /api/fetch with body: { url: string }
- * Rate limited via Netlify (see config export at bottom).
+ * Rate limited in the application (server/middleware/rate-limit.ts).
  *
  * @module server/api/fetch.post
  */
