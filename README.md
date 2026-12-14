@@ -7,11 +7,11 @@
 **Live app:** [https://metapeek.icjia.app](https://metapeek.icjia.app)
 
 [![Netlify Status](https://api.netlify.com/api/v1/badges/e2999615-35c5-44fa-8486-fc7c555c9916/deploy-status)](https://app.netlify.com/projects/clinquant-lily-1beabe/deploys)
-[![Tests](https://img.shields.io/badge/tests-395%20passing-brightgreen)](https://github.com/ICJIA/icjia-metapeek)
+[![Tests](https://img.shields.io/badge/tests-437%20passing-brightgreen)](https://github.com/ICJIA/icjia-metapeek)
 [![Nuxt](https://img.shields.io/badge/Nuxt-4.7.1-00DC82?style=flat&logo=nuxt.js)](https://nuxt.com/)
 [![Nuxt UI](https://img.shields.io/badge/Nuxt%20UI-4.13.2-00DC82?style=flat&logo=nuxt.js)](https://ui.nuxt.com/)
 [![Vue](https://img.shields.io/badge/Vue-3.5.47-4FC08D?style=flat&logo=vue.js)](https://vuejs.org/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?style=flat&logo=typescript)](https://www.typescriptlang.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-6.0-3178C6?style=flat&logo=typescript)](https://www.typescriptlang.org/)
 [![WCAG 2.1 AA](https://img.shields.io/badge/WCAG-2.1%20AA-green?style=flat)](https://www.w3.org/WAI/WCAG21/quickref/)
 
 ---
@@ -191,7 +191,8 @@ Studies show that posts with proper Open Graph images get **2-3x more engagement
 - ✅ Standalone Netlify function with `@sparticuz/chromium-min` + `puppeteer-core` (Chromium pack downloads to `/tmp` on cold start)
 - ✅ Auto-detection: banner appears when Open Graph tags are missing from static HTML
 - ✅ "Render with JavaScript" button re-analyzes via headless browser
-- ✅ Chromium-level DNS restriction (`--host-resolver-rules`) blocks in-page SSRF
+- ✅ Renders real single-page apps: bundles on a CDN host, APIs on a sibling subdomain and apex → `www` redirects all load
+- ✅ Chromium has no network of its own — every connection goes through an in-process egress proxy that validates each host and blocks in-page SSRF
 - ✅ Request interception blocks images/media/fonts for faster rendering
 - ✅ Much tighter rate limits for resource-intensive SPA renders (3/min trusted, 1/min default)
 - ✅ Full SSRF validation before Chromium launch
@@ -345,7 +346,7 @@ curl -s "https://metapeek.icjia.app/api/analyze?url=https://r3.illinois.gov" \
 
 # Open Graph tags only
 curl -s "https://metapeek.icjia.app/api/analyze?url=https://github.com" \
-  | jq '{ogTitle: .meta.ogTitle, ogDescription: .meta.ogDescription, ogImage: .meta.ogImage}'
+  | jq '{ogTitle: .meta.og.title, ogDescription: .meta.og.description, ogImage: .meta.og.image}'
 
 # All diagnostic errors and warnings
 curl -s "https://metapeek.icjia.app/api/analyze?url=https://example.com" \
@@ -371,9 +372,9 @@ curl -s "https://metapeek.icjia.app/api/analyze?url=https://r3.illinois.gov" \
   "timing": 1234,
   "meta": {
     "title": "Example Domain",
-    "ogTitle": "Example Domain",
-    "ogDescription": "...",
-    "ogImage": "..."
+    "description": "...",
+    "canonical": "https://www.example.com/",
+    "og": { "title": "Example Domain", "description": "...", "image": "..." }
   },
   "diagnostics": [
     { "tag": "title", "status": "pass", "message": "..." },
@@ -411,11 +412,13 @@ curl -s "https://metapeek.icjia.app/api/analyze?url=https://r3.illinois.gov" \
 
 | Status | Meaning |
 |--------|---------|
-| `400` | Missing/invalid URL, or SSRF blocked |
+| `400` | Missing/invalid URL, SSRF blocked, or a port other than 80, 443, 8080 or 8443 |
 | `401` | Invalid API key (when auth is enabled) |
+| `413` | Target response larger than 5 MB |
+| `422` | Target returned something other than HTML |
 | `429` | Rate limited — see the tier table above; retry after `Retry-After` seconds |
 | `502` | Target site unreachable |
-| `503` | Site-wide daily budget exhausted — retry next UTC day |
+| `503` | Site-wide daily budget exhausted — retry after `Retry-After` seconds (a rolling 24-hour window, not a calendar day) |
 | `504` | Target site timed out |
 
 ### Error Case Examples
@@ -517,7 +520,7 @@ Every rate-limit decision writes one row to the Supabase `request_log` table, th
 
 Failures get a second, deeper table: `error_log`. When an allowed analysis cannot complete (`level error`) or a request is blocked before any fetch (`level security` — SSRF and the like), the API and the Chromium `fetch-spa` function each write one row with the reason — and for render faults, the internal message plus stack trace. Netlify keeps function logs for days at most; these rows keep the story for 90.
 
-There is no server to SSH into: run it from any checkout. Credentials come from `.env` (`SUPABASE_URL` and `SUPABASE_SECRET_KEY`, the `sb_secret_…` one — the table is RLS-enabled with no policies, so the publishable/anon key returns nothing).
+There is no server to SSH into: run it from any checkout. Credentials come from `.env` (`SUPABASE_URL` and `SUPABASE_SECRET_KEY`, the `sb_secret_…` one — the tables are RLS-enabled with no policies and no grants, so the publishable key the deployed app uses cannot read them). That secret key belongs in your local `.env` only, never in the hosting environment.
 
 ```bash
 ./logs.sh                    # the 200 most recent requests, newest first
@@ -572,8 +575,8 @@ All ten denials were one IP hash walking `/api/graphql`, `/api/v1/env`, and `/ap
 
 - **[Nuxt 4](https://nuxt.com/)** (v4.7.1) — Full-stack Vue framework with SSR
 - **[Vue 3](https://vuejs.org/)** (v3.5) — Progressive JavaScript framework
-- **[TypeScript](https://www.typescriptlang.org/)** (v5.9) — Type safety throughout
-- **[VueUse](https://vueuse.org/)** (v14.4) — Essential Vue Composition Utilities
+- **[TypeScript](https://www.typescriptlang.org/)** (v6.0) — Type safety throughout
+- **[VueUse](https://vueuse.org/)** (v15.1) — Essential Vue Composition Utilities
 - **[pnpm](https://pnpm.io/)** (v10.33) — Fast, disk-efficient package manager (migrated from yarn in v0.14.0)
 - **Node.js 22 LTS** — Runtime, pinned via `.nvmrc` and `netlify.toml`
 
@@ -585,19 +588,19 @@ All ten denials were one IP hash walking `/api/graphql`, `/api/v1/env`, and `/ap
 
 ### SEO & Meta
 
-- **[@nuxtjs/seo](https://nuxtseo.com/)** (v3.4.0) — Technical SEO: sitemap, robots.txt, schema.org
+- **[@nuxtjs/seo](https://nuxtseo.com/)** (v6.2) — Technical SEO: sitemap, robots.txt, schema.org. Its bundled OG Image, AI Ready and Skew Protection modules are disabled in `nuxt.config.ts`
 - **Static OG image** — `public/og-image-v2.png` (1200×630), declared with `useSeoMeta` in `app/pages/index.vue`. The `nuxt-og-image` runtime module is deliberately disabled (`ogImage: { enabled: false }`): MetaPeek never renders an OG image per request, so its Satori/Resvg stack and `/__og-image__/` routes were pure attack surface (see SECURITY-AUDIT.md DR-07)
 
 ### Server & Deployment
 
 - **[Nitro](https://nitro.unjs.io/)** — Nuxt's server engine for API routes
 - **[Netlify](https://www.netlify.com/)** — Serverless functions + edge deployment (rate limiting is application-level; see Security)
-- **[undici](https://undici.nodejs.org/)** (v8.9+) — Streaming HTTP client with DNS pinning for SSRF protection
+- **[undici](https://undici.nodejs.org/)** (v8.14) — Streaming HTTP client with DNS pinning for SSRF protection
 
 ### Parsing & Data
 
 - **[cheerio](https://cheerio.js.org/)** — Isomorphic HTML parsing (shared by client + server)
-- **Regex extraction** — Server-side head/body extraction in `server/utils/proxy.ts`
+- **Linear-time extraction** — `<head>` / body-snippet extraction in `shared/html-extract.mjs`, shared by the proxy, the SPA renderer and the client exporters (the earlier regexes were quadratic on hostile input)
 
 ### Testing & Quality
 
@@ -625,7 +628,7 @@ MetaPeek runs a server-side proxy that fetches arbitrary user-supplied URLs, so 
 - **Content-Type validation** — only `text/html` / `application/xhtml+xml` responses are parsed, and the check runs on the response headers, so a non-HTML body is never downloaded
 - **Body snippet sanitization** — `extractBodySnippet` returns text-only content (no CSRF tokens or API keys leak through)
 - **Script stripping** — fetched `<head>` has all scripts removed except `application/ld+json`
-- **Headless renderer isolation** — the `fetch-spa` Chromium lambda pins the target hostname to the IP validated in Node (`MAP <host> <ip>, MAP * ~NOTFOUND`), so in-page JS cannot reach internal addresses and the hostname itself cannot be re-resolved mid-flight (DNS rebinding)
+- **Headless renderer isolation** — the `fetch-spa` Chromium lambda resolves no hostnames and has no direct network route. Everything goes through a loopback CONNECT proxy inside the function (`shared/egress-proxy.mjs`) that validates each host the page asks for, connects to the address it validated (no DNS rebinding), and refuses loopback, link-local, private ranges, non-TLS and off-list ports. Real SPAs can load a bundle from a CDN; in-page JS still cannot reach an internal address
 - **Timing-safe auth** — `crypto.timingSafeEqual` with length-normalized comparison
 - **Crypto-strong request IDs** — `crypto.randomUUID()` for log correlation
 - **Application-level rate limiting** — tiered per-IP limits plus a site-wide daily budget, enforced in a Nitro middleware (and inside `fetch-spa`) against Supabase with an in-memory fallback. Deliberately not Netlify edge config: per-route `rateLimit` exports are never read for Nitro routes (nuxt/nuxt#33721)
@@ -638,12 +641,13 @@ MetaPeek runs a server-side proxy that fetches arbitrary user-supplied URLs, so 
 
 | Date | Scan | Result |
 |------|------|--------|
+| 2026-12-12 | Full red team / blue team audit (v0.19.0) | 0 critical, 4 high, 5 medium, 12 low/info — all 21 fixed; see [Security](#security-1) |
 | 2026-08-24 | Dependency drift sweep + proxy hardening | 67 advisories (3 critical / 33 high) after three unwatched months → all fixed or documented as accepted; SPA renderer DNS-pinned |
 | 2026-07-17 | RT-10 realized in production | Rate limiting was never active; app-level enforcement shipped in 0.15.0 |
 | 2026-05-26 | Supply-chain CVEs + header baseline | 3 CVEs pinned out; CSP, COOP/CORP, Permissions-Policy hardened |
 | 2026-03-26 | Full red team / blue team audit | 0 critical, 3 high, 5 medium, 4 low — posture **GOOD** |
 
-`pnpm audit --prod --audit-level high` exits clean. Three advisories have no upstream patch at all (`extract-zip` CVE-2026-56876; `image-size` CVE-2025-71329 / CVE-2025-71330) and are listed explicitly in `pnpm.auditConfig.ignoreCves` with the reasoning recorded in the audit log — neither code path is reachable here (MetaPeek never extracts an attacker-supplied archive, and never decodes an image server-side). They are listed rather than silently tolerated so the exception is reviewable, and so a genuinely *new* finding still fails the build.
+`pnpm audit` reports **no known vulnerabilities** at any severity, in production or development dependencies, as of v0.21.0 (2026-12-14), and no advisory is on an ignore list. The packages that once needed `pnpm.auditConfig.ignoreCves` (`extract-zip`, `image-size`) have left the dependency tree, so that list was removed; transitive packages with no in-range fix are pinned forward through `pnpm.overrides`.
 
 Drift is now caught by [`.github/workflows/audit.yml`](.github/workflows/audit.yml), which re-runs the production audit weekly and on every dependency change — the control that was missing while the 2026-08-24 drift accumulated.
 
@@ -706,7 +710,9 @@ icjia-metapeek/
 │   ├── sitemap.ts           # XML sitemap summary (linear scan)
 │   ├── render-diff.ts       # Raw HTML vs JavaScript-rendered tag comparison
 │   ├── rate-limit-core.mjs  # Tiered limiter: buckets, stores, orchestration
-│   ├── ssrf-core.mjs        # Private/reserved address classifier (both fetchers)
+│   ├── error-log-core.mjs   # Durable failure log: redaction, classification, Supabase sink
+│   ├── ssrf-core.mjs        # Private/reserved address classifier + port allow-list (both fetchers)
+│   ├── egress-proxy.mjs     # Loopback CONNECT proxy — the SPA renderer's only route out (Node-only)
 │   ├── html-extract.mjs     # Linear-time <head> / body-snippet extraction
 │   └── rate-limit-config.mjs # Tier table — single source for Nitro + fetch-spa
 ├── app/
@@ -727,7 +733,9 @@ icjia-metapeek/
 │   │   ├── DiagnosticsPanel.vue
 │   │   ├── CodeGenerator.vue
 │   │   ├── AiReadinessPanel.vue   # AI readiness verdict + check list
-│   │   └── SeoInsightsPanel.vue   # SEO insights advisory panel
+│   │   ├── SeoInsightsPanel.vue   # SEO insights advisory panel
+│   │   ├── StatusBeacon.vue       # Header up/down dot (reads /api/status)
+│   │   └── StatusReport.vue       # /status page body
 │   ├── composables/         # Thin wrappers around shared/ core
 │   │   ├── useMetaParser.ts     # → shared/parser
 │   │   ├── useDiagnostics.ts    # → shared/diagnostics
@@ -737,13 +745,15 @@ icjia-metapeek/
 │   │   ├── useAiReadiness.ts    # AI readiness composable
 │   │   └── useSeoInsights.ts    # SEO insights composable
 │   ├── pages/
-│   │   └── index.vue        # Single-page application
+│   │   ├── index.vue        # The analyzer
+│   │   └── status.vue       # Service status page
 │   ├── types/
 │   │   └── meta.ts          # Re-exports from shared/types
 │   └── utils/
 │       ├── constants.ts         # Re-exports from shared/constants
 │       ├── exporters.ts         # Pure report builders (JSON/MD/HTML/LLM)
-│       └── tagDefaults.ts
+│       ├── tagDefaults.ts
+│       └── urlInput.ts          # URL normalization and typo repair
 ├── server/
 │   ├── api/
 │   │   ├── fetch.post.ts    # POST /api/fetch — raw HTML proxy ✅
@@ -771,44 +781,61 @@ icjia-metapeek/
 │   ├── security-testing-guide.md
 │   ├── logging-and-monitoring.md
 │   └── initial-package-json.md
-├── tests/                   # Test suites (395 passing)
+├── tests/                   # Test suites (437 passing)
 │   ├── unit/                # Vitest unit tests
 │   │   ├── useMetaParser.test.ts
 │   │   ├── useDiagnostics.test.ts
 │   │   ├── tagDefaults.test.ts
 │   │   ├── score.test.ts
-│   │   ├── exporters.test.ts        # Report builders (17 tests)
-│   │   ├── fetcher.test.ts          # Streaming discipline (3 tests)
+│   │   ├── seoFeatures.test.ts      # Indexability, SERP width, sitemap, structured data
+│   │   ├── exporters.test.ts        # Report builders
+│   │   ├── fetcher.test.ts          # Streaming discipline, deadlines, redirects
 │   │   ├── rateLimitCore.test.ts
-│   │   ├── rateLimitConfig.test.ts  # Shared tier table (2 tests)
+│   │   ├── rateLimitConfig.test.ts  # Shared tier table and the 25% budget invariant
 │   │   ├── rateLimitMiddleware.test.ts
-│   │   ├── ResetButton.test.ts      # Reset control (7 tests)
-│   │   ├── urlInput.test.ts         # URL normalization/typo repair (8 tests)
-│   │   ├── logger.test.ts           # No raw IPs in log output (4 tests)
-│   │   └── logsScript.test.ts       # logs.sh query building (10 tests)
+│   │   ├── errorLogCore.test.ts     # Failure log redaction and classification
+│   │   ├── fetchSpaErrorLog.test.ts # Renderer failure reporting
+│   │   ├── statusApi.test.ts        # /api/status payload
+│   │   ├── StatusBeacon.test.ts
+│   │   ├── StatusReport.test.ts
+│   │   ├── ResetButton.test.ts      # Reset control
+│   │   ├── urlInput.test.ts         # URL normalization/typo repair
+│   │   ├── logger.test.ts           # No raw IPs in log output
+│   │   ├── loggerPersistence.test.ts
+│   │   └── logsScript.test.ts       # logs.sh query building
 │   ├── security/            # Security tests ✅
-│   │   ├── ssrf.test.ts             # SSRF protection (30 tests)
-│   │   ├── proxy.test.ts            # Proxy utilities (16 tests)
-│   │   └── fetchSpaPinning.test.ts  # Chromium DNS pinning (8 tests)
+│   │   ├── ssrf.test.ts             # SSRF protection
+│   │   ├── proxy.test.ts            # Proxy utilities
+│   │   ├── hostileHtml.test.ts      # Linear-time extraction on hostile input
+│   │   ├── egressProxy.test.ts      # Renderer egress proxy: what it tunnels and what it refuses
+│   │   └── fetchSpaPinning.test.ts  # Chromium network confinement + version pin
 │   ├── integration/
 │   │   └── cli-parity.test.ts       # CLI ↔ web scorer parity
-│   └── e2e/                 # Playwright E2E tests
-│       ├── accessibility.spec.ts    # axe-core WCAG 2.1 AA (5 tests)
-│       └── reset-behavior.spec.ts   # Reset race + top-bar gating (2 tests)
+│   └── e2e/                 # Playwright E2E tests (11)
+│       ├── accessibility.spec.ts    # axe-core WCAG 2.1 AA + keyboard (6 tests)
+│       ├── reset-behavior.spec.ts   # Reset race + top-bar gating (2 tests)
+│       └── seo-insights.spec.ts     # SEO Insights panel (3 tests)
 ├── public/                  # Static assets
 │   ├── favicon.png
 │   ├── og-image-v2.png      # Open Graph social share image (1200×630)
 │   ├── icjia-logo.png
-│   └── screenshot-*.png
+│   ├── llms.txt             # Hand-written AI-crawler summary
+│   └── screenshot*.{png,jpg}
 ├── netlify/
 │   └── functions/
 │       └── fetch-spa.mjs    # Standalone SPA renderer (headless Chromium)
 ├── .github/
 │   └── workflows/
-│       └── audit.yml        # Weekly production dependency audit
+│       ├── audit.yml        # Weekly production dependency audit
+│       └── verify.yml       # Lint, typecheck and tests on every push and PR
+├── docs/
+│   ├── migrations/          # Supabase schema (rate limits, request log, error log)
+│   └── plans/               # Design notes for larger changes
 ├── scripts/
-│   └── smoke-rate-limit.mjs # Post-deploy check: fails unless a real 429 is seen
-├── logs.sh                  # Read the Supabase request log (see Operations)
+│   ├── smoke-rate-limit.mjs # Post-deploy check: fails unless a real 429 is seen
+│   ├── start-dev-server.sh  # `pnpm start-dev-server` (netlify dev)
+│   └── take-screenshot.js   # Regenerates the README screenshots
+├── logs.sh                  # Read the Supabase request and error logs (see Operations)
 ├── SECURITY-AUDIT.md        # Reverse-chronological log of every security scan
 ├── CHANGELOG.md             # Version history and audit summaries
 ├── metapeek.config.ts       # Central configuration (single source of truth)
@@ -825,7 +852,7 @@ icjia-metapeek/
 ### Prerequisites
 
 - Node.js 22.x (use `nvm` with included `.nvmrc`)
-- Yarn 1.22.x
+- pnpm 10.33 (pinned by `packageManager` in `package.json`; `corepack enable` installs it)
 
 ### Installation
 
@@ -899,7 +926,7 @@ The app will be available at `http://localhost:3000`
 - Export analysis as JSON/Markdown/HTML
 - Image compatibility check across all platforms
 - AI readiness assessment (robots.txt, llms.txt, structured data, etc.)
-- SEO insights panel (10 advisory checks for developers)
+- SEO insights panel (an indexability verdict plus up to 18 advisory checks for developers)
 - Smart UX: copy blocks hidden when score is 100% (nothing to fix)
 
 ### Available Scripts
@@ -937,7 +964,7 @@ pnpm audit             # Production CVE audit (high+critical only)
 
  Running `pnpm test:all` produces verbose output showing each test:
 
-**Unit, Security & Integration Tests (395 tests)** — Vitest with verbose reporter
+**Unit, Security & Integration Tests (437 tests)** — Vitest with verbose reporter
 
 ```
 ✓ tagDefaults > generateDefaultTags > title generation > uses og:title when available
@@ -946,7 +973,7 @@ pnpm audit             # Production CVE audit (high+critical only)
 ...
 ```
 
-**Accessibility Tests (6 tests)** — Playwright with axe-core
+**End-to-end Tests (11 tests, 6 of them accessibility)** — Playwright with axe-core
 
 ```
 → Navigating to homepage...
@@ -1025,7 +1052,7 @@ export default defineNuxtConfig({
 
 ### Current State
 
-All three phases are complete. For ongoing development:
+All five phases are complete. For ongoing development:
 
 1. Read `documentation/metapeek-design-doc-final.md` for design decisions
 2. Reference `documentation/accessibility-guidelines.md` for every component
@@ -1034,14 +1061,14 @@ All three phases are complete. For ongoing development:
 
 ### Testing Requirements
 
-- **Unit, security & integration tests:** 395 tests covering the isomorphic core (`shared/`), composables, utilities, report builders, the server proxy, and rate limiting
-- **E2E accessibility:** 5 Playwright tests with axe-core (zero WCAG 2.1 AA violations)
+- **Unit, security & integration tests:** 437 tests covering the isomorphic core (`shared/`), composables, utilities, report builders, the server proxy, and rate limiting
+- **E2E:** 11 Playwright tests — 6 accessibility (axe-core, zero WCAG 2.1 AA violations, plus keyboard navigation), 2 reset behavior, 3 SEO insights
 - **Lighthouse:** Accessibility score must be 100; Performance score must be ≥ 98 on mobile
 - **Manual testing:** Keyboard-only navigation must work
 - **Screen reader:** Test with NVDA or VoiceOver
 - **Linting:** Zero ESLint errors or warnings
 
-Run `pnpm test:all` to execute the complete test suite (395 unit/security/integration + 11 e2e = 406 tests).
+Run `pnpm test:all` to execute the complete test suite (437 unit/security/integration + 11 e2e = 448 tests).
 
 ### Accessibility Standards
 
@@ -1126,7 +1153,9 @@ const metapeekConfig = {
 **Environment Variables** (`.env` - secrets only):
 
 - `METAPEEK_API_KEY` — Optional, self-generated Bearer token (`openssl rand -base64 32`); setting it switches the API to private mode (see Authentication). Dormant at launch — leave unset for the public keyless API
-- `SUPABASE_URL`, `SUPABASE_SECRET_KEY` — Rate-limit counter store and durable logs (see `.env.example`). Without them the limiter falls back to a per-instance memory store
+- `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` — Rate-limit counter store and durable logs (see `.env.example`). This is what the **deployed app** uses: the publishable key can execute three database functions and cannot read or write any table. Without them the limiter falls back to a per-instance memory store
+- `SUPABASE_SECRET_KEY` — Service-role key. **Local `.env` only**, for `./logs.sh`; keep it out of the hosting environment. The app still accepts it as a fallback when no publishable key is set
+- `CHROMIUM_EXECUTABLE_PATH` — Optional, local only: path to a Chromium or Chrome binary so the SPA renderer can run off Lambda (the bundled one is Linux x64)
 - `NODE_ENV` — Set automatically by Netlify (development/production)
 
 ---
@@ -1168,8 +1197,8 @@ git push origin main
 
 2. **Verify rate limiting:**
 
-   - Test 11 requests rapidly (11th should return 429; limit is 10/min)
-   - Confirm rate-limited requests don't count as invocations
+   - Run `node scripts/smoke-rate-limit.mjs` — it fails unless a real `429` comes back (the default tier allows 5 requests a minute per IP)
+   - Limiting runs inside the function, so a rejected request is still an invocation; the site-wide daily budget is what caps spend
 
 3. **Test SSRF protection:**
 
@@ -1195,7 +1224,24 @@ git push origin main
 
 MetaPeek fetches arbitrary URLs on behalf of anonymous visitors. That one capability is the whole attack surface, so every audit concentrates on SSRF, resource exhaustion and abuse-cost control. Audits are listed **newest first**: the latest is shown in full, earlier ones are collapsed. The complete write-ups — reproduction details, reasoning and residual risk — are in [SECURITY-AUDIT.md](SECURITY-AUDIT.md).
 
-### Latest audit — 2026-12-12 — Full red team / blue team (v0.19.0)
+### Follow-up — 2026-12-14 — residual items closed (v0.21.0)
+
+Five of the ten residual items from the audit below are closed, plus two findings from a fresh read of the code.
+
+| Item | What changed |
+|------|--------------|
+| O-1 | The app no longer needs the service-role key. It authenticates with the publishable key, which can execute three functions and touch no table (`docs/migrations/2026-12-14-0.21.0-restricted-app-key.sql`). Chromium is also launched without the function's credentials in its environment. **Closed once `SUPABASE_SECRET_KEY` is removed from the hosting environment.** |
+| O-2 | The renderer loads sub-resources and follows redirects to other public hosts, through an in-process egress proxy that validates and pins every host (`shared/egress-proxy.mjs`). |
+| O-6 | `/api/ai-check` logs blocked requests, successes and faults like the other routes. |
+| O-9 | No known advisories remain (v0.20.2). |
+| New | **Ports.** Both fetchers connected to any port of a public host. Now web ports only. |
+| New | **`http://` og:image.** In production the image probe reused the HTTPS-only rule, never made the request, and reported a working image as unreachable — capping the grade at F. The probe now accepts `http://`; every other rule still applies. |
+
+Also enabled on the repository: GitHub secret scanning with push protection, and CodeQL code scanning.
+
+**How the renderer change was verified.** Against a local Chromium 160 with the real handler: pages with third-party bundles and cross-host redirects render; from inside a rendered page, `fetch()` and navigation to a listener on `127.0.0.1`, to `localhost`, `[::1]`, `169.254.169.254`, `10.0.0.1` and an off-list port all fail, and the loopback listener records zero connections. The proxy's own behaviour is covered by `tests/security/egressProxy.test.ts`. On Lambda (Deploy Preview, Chromium 158) three real pages rendered, including a cross-host redirect and a page that loads from third-party hosts; the in-page attack attempts were run against the local Chromium only.
+
+### Audit — 2026-12-12 — Full red team / blue team (v0.19.0)
 
 **Result: 0 critical · 4 high · 5 medium · 12 low/info — all 21 fixed in v0.19.0.** Ten residual items are open or explicitly accepted (below).
 
@@ -1208,7 +1254,7 @@ MetaPeek fetches arbitrary URLs on behalf of anonymous visitors. That one capabi
 | ID | Severity | Finding | Mitigation (v0.19.0) |
 |----|----------|---------|----------------------|
 | RB-01 | High | SPA renderer ran Chromium 143 (Jan 2026), 15 releases behind, unsandboxed, on attacker-chosen pages | Upgraded to Chromium 158; a test fails if the wrapper and binary versions drift |
-| RB-02 | High | Dependency audit had drifted to 4 critical / 74 high; the weekly CI audit had been auto-disabled by GitHub | Dependencies updated; workflow re-enabled; 20 stale Dependabot PRs superseded |
+| RB-02 | High | Dependency audit had drifted to 4 critical / 74 high; the weekly CI audit had been auto-disabled by GitHub | Dependencies updated; workflow re-enabled; 20 stale Dependabot PRs superseded (closed 2026-12-14) |
 | RB-03 | High | One NUL byte in the target URL made the rate limiter fail open — no durable limits, no global budget, no log row | Log payload sanitized; a rejected log row is retried without it rather than failing open; control characters rejected in URLs |
 | RB-04 | High | Quadratic regexes in `<head>`/body extraction: a 5 MB hostile page cost minutes of CPU per request, and froze the tab in paste mode | Linear-time extractors (`shared/html-extract.mjs`) shared by server, renderer and client |
 | RB-05 | Medium | A 12 KB page expanded to a 1.2 GB DOM in the HTML parser | Parser switched to a streaming backend that never synthesizes elements |
@@ -1233,15 +1279,15 @@ MetaPeek fetches arbitrary URLs on behalf of anonymous visitors. That one capabi
 
 | ID | Item | Status |
 |----|------|--------|
-| O-1 | The Supabase service-role key is in the renderer's environment; a Chromium escape could read it. Give the renderer a role limited to the rate-limit RPC and error inserts. | **Open** — recommended next |
-| O-2 | The renderer blocks every hostname but the target, so apex→www redirects and SPAs that load bundles from a CDN host do not render. | **Open** (functional) |
+| O-1 | The Supabase service-role key is in the renderer's environment; a Chromium escape could read it. Give the renderer a role limited to the rate-limit RPC and error inserts. | **Fixed in v0.21.0** — closed once the secret key is removed from the hosting environment |
+| O-2 | The renderer blocks every hostname but the target, so apex→www redirects and SPAs that load bundles from a CDN host do not render. | **Closed in v0.21.0** — egress proxy |
 | O-3 | CLI: DNS re-resolution window after validation; newline spoofing of output lines; no URL cap in sitemap mode. | **Open** — low |
 | O-4 | Denied requests still write log rows; a flood grows the table (indexed, 90-day purge). | **Accepted** |
 | O-5 | Four or more addresses can still exhaust the global daily budget. | **Accepted** — it is a spend ceiling by design |
-| O-6 | `/api/ai-check` writes no success/error rows of its own. | **Open** — low |
-| O-7 | Netlify environment-variable scopes not checked; Deploy Previews may run on the memory-only limiter. | **To verify** |
+| O-6 | `/api/ai-check` writes no success/error rows of its own. | **Closed in v0.21.0** |
+| O-7 | Netlify environment-variable scopes not checked; Deploy Previews may run on the memory-only limiter. | **Verified** — previews use the durable limiter and share production's counters |
 | O-8 | CSP keeps `'unsafe-inline'` and `img-src *`. | **Accepted** — unchanged since 2026-03 |
-| O-9 | 5 moderate advisories remain in the production tree with no in-range fix; none reachable with attacker input. | **Accepted** — re-checked weekly in CI |
+| O-9 | 5 moderate advisories remain in the production tree with no in-range fix; none reachable with attacker input. | **Closed in v0.20.2** — `css-what`, `glob` and `minimatch` pinned forward; `pnpm audit` reports none |
 | O-10 | DNS validation runs outside the fetch deadline; extreme element nesting can still produce a 500. | **Accepted** — low |
 
 #### Blue team — what held under attack
@@ -1328,9 +1374,10 @@ Three dependency CVEs (`undici`, `h3`, `fast-xml-parser`) pinned out via overrid
 - One address classifier for both fetchers (`shared/ssrf-core.mjs`), failing closed on anything unparseable
 - Blocked IPv4: `0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`, `192.0.0.0/24`, `192.0.2.0/24`, `192.88.99.0/24`, `192.168.0.0/16`, `198.18.0.0/15`, `198.51.100.0/24`, `203.0.113.0/24`, `224.0.0.0/3`
 - Blocked IPv6: `::/96` (unspecified, loopback, IPv4-compatible), `fc00::/7`, `fe80::/10`, `fec0::/10`, `ff00::/8`, `2001::/32` (Teredo), `2001:db8::/32`, `100::/64`; IPv4-mapped, IPv4-translated, NAT64 (`64:ff9b::/96`) and 6to4 (`2002::/16`) are judged by their embedded IPv4 address
-- HTTPS only in production; control characters rejected; 2,048-character URL limit
+- HTTPS only in production (the SPA renderer: always); web ports only (80, 443, 8080, 8443); control characters rejected; 2,048-character URL limit
 - Every redirect hop re-validated and re-pinned; 5 MB response cap enforced while streaming; 15-second wall-clock budget per fetch
-- Renderer: every hostname except the target resolves to nothing; WebRTC disabled
+- Renderer: Chromium resolves no names and has no direct route out. Every request goes through a loopback proxy in the function that validates each hostname by the same rules, connects to the address it validated, tunnels TLS only (ports 443/8443), and caps hosts, connections and bytes per render. Loopback and link-local are not exempt from the proxy; WebRTC and QUIC are disabled
+- The deployed app holds no service-role key: its Supabase key can only execute `check_rate_limits`, `log_error` and `status_summary`
 
 **Rate limiting**
 

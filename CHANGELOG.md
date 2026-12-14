@@ -15,6 +15,7 @@ finding, why it mattered in this codebase, and what was done about it — in
 
 | Date | Scan | Result |
 |------|------|--------|
+| **2026-12-14** | [Residual items closed](SECURITY-AUDIT.md#scan--2026-12-14--residual-items-closed-0210) | O-1, O-2, O-6 and O-9 closed, two new findings fixed (any-port connections; `http://` og:image misreported as unreachable). The app no longer needs the service-role key; the SPA renderer reaches the network only through a validating egress proxy. Shipped in 0.21.0 |
 | **2026-12-12** | [Full red team / blue team audit](SECURITY-AUDIT.md#scan--2026-12-12--full-red-team--blue-team-audit-0190) | 0 critical, 4 high, 5 medium, 12 low/info — **21 fixed in 0.19.0**; 10 residual items open or accepted. Chromium 143 → 158; audit drift (4 critical / 74 high) cleared and the disabled CI watchdog re-enabled; rate limiter no longer fails open on a NUL byte; hostile-HTML CPU and memory blowups removed |
 | **2026-08-24** | [Dependency drift sweep + proxy hardening](SECURITY-AUDIT.md#scan--2026-08-24--dependency-drift-sweep--proxy-hardening) | 67 advisories found (3 critical / 33 high) after 3 months of unwatched drift. All fixed via refreshed `pnpm.overrides`; 3 remain with no upstream patch and are listed in `auditConfig.ignoreCves` (unreachable code paths). Also: SPA renderer DNS-pinned (DR-03), non-HTML responses rejected pre-download (DR-04), rate-limit table de-duplicated (DR-05), weekly CI audit added (DR-06), OG-image runtime removed (DR-07), and **a 2-month-old production 502 on `/api/analyze` found and fixed** (DR-08). |
 | **2026-07-17** | [RT-10 realized in production](SECURITY-AUDIT.md#scan--2026-07-17--rate-limiting-was-never-active-rt-10-realized) | Rate limiting was **never active** — Nitro deploys all routes as one function, so Netlify never read the per-route configs (nuxt/nuxt#33721). Practical severity HIGH, not the LOW originally filed. Application-level enforcement shipped in 0.15.0. |
@@ -24,8 +25,8 @@ finding, why it mattered in this codebase, and what was done about it — in
 ### Current status
 
 - `pnpm audit --prod --audit-level high` → **exits clean**
-- 2 advisories have no upstream patch (`image-size` CVE-2025-71329/71330) and are listed explicitly in `pnpm.auditConfig.ignoreCves`; 5 moderate advisories remain with no in-range fix. None is reachable with attacker input — see SECURITY-AUDIT.md O-9
-- **395** unit, security, and integration tests pass (plus 11 Playwright e2e)
+- `pnpm audit` (all severities, production and development) → **no known vulnerabilities** as of 0.20.2; nothing is on an ignore list
+- **437** unit, security, and integration tests pass (plus 11 Playwright e2e)
 - Production build succeeds with the Nitro netlify preset, prerender included
 - Re-checked automatically: `.github/workflows/audit.yml`, weekly and on every dependency change
 
@@ -46,6 +47,52 @@ A full axe-core (WCAG 2.1 AA) accessibility audit was performed on 2026-03-26 us
 | ARIA landmarks | PASS | Live regions properly nested in landmarks |
 
 **Tests:** 5 Playwright tests (3 axe-core scans + 2 keyboard navigation) — all passing with 0 violations.
+
+---
+
+## [0.21.0] - 2026-12-14
+
+### Fixed
+
+- **The JavaScript renderer now renders real single-page apps.** It used to let Chromium resolve exactly one hostname — the one typed — so a bundle on a CDN host, an API on a sibling subdomain or an apex → `www` redirect all failed, and most SPAs came back unrendered (SECURITY-AUDIT.md O-2). Chromium now resolves nothing and sends every request to a loopback CONNECT proxy inside the function (`shared/egress-proxy.mjs`). The proxy applies the same validation to each host the page asks for, connects to the address it validated, tunnels TLS only (ports 443 and 8443), and caps a render at 30 hosts, 150 connections and 30 MB. Loopback and link-local addresses are no longer exempt from the proxy, and QUIC is off.
+- **An `http://` og:image is no longer reported as unreachable.** In production the image probe reused the HTTPS-only rule, so it never made the request, reported "og:image URL is not reachable", and that verdict capped the grade at F. The probe now accepts `http://` — it returns a status and a content type, never the body — with every other SSRF rule unchanged. A port MetaPeek declines to connect to is reported as unknown, which does not penalize.
+
+### Security
+
+- **The deployed app no longer needs the Supabase service-role key** (O-1). It authenticates with `SUPABASE_PUBLISHABLE_KEY`, which in this project can execute three functions — `check_rate_limits`, `log_error`, `status_summary` — and cannot read or write any table. Error rows are written through the new `log_error` function instead of a table insert, and `check_rate_limits` now derives each bucket's window from its key instead of trusting the request (a caller-chosen window could reset a counter), accepts only the key shapes the app builds, and caps the number of checks per call. Schema: `docs/migrations/2026-12-14-0.21.0-restricted-app-key.sql` (applied). `SUPABASE_SECRET_KEY` still works as a fallback so the switch can be staged; **remove it from the Netlify environment once this release is live** — it is then needed only in a local `.env` for `./logs.sh`.
+- Chromium is launched without the function's credentials in its environment (Supabase keys, the API key, the Lambda role's AWS credentials).
+- **Web ports only.** Both fetchers connected to any port of a public host. They now accept 80, 443, 8080 and 8443; anything else is a `400`. The rule applies to redirects, sitemaps and the image probe as well.
+- The renderer is HTTPS-only in every environment (it was already in production), and reports a redirect to a non-HTTPS page instead of returning an empty result.
+- `/api/ai-check` now logs blocked requests, successes and faults like `/api/fetch` and `/api/analyze` (O-6).
+- Repository: GitHub secret scanning with push protection, and CodeQL code scanning, are enabled.
+
+### Added
+
+- `CHROMIUM_EXECUTABLE_PATH` (local only) points the renderer at an installed Chromium or Chrome, so it can be run and tested off Lambda.
+- 42 tests: the egress proxy over real sockets, the launch flags, the port rule, the image probe and the credential resolver. 437 unit, security and integration tests in all.
+
+### Operator steps after deploying
+
+1. In Netlify, add `SUPABASE_PUBLISHABLE_KEY` (Supabase → Project Settings → API Keys → publishable key) for all deploy contexts.
+2. Check `/api/status` reports `checks.supabase.ok: true`.
+3. Remove `SUPABASE_SECRET_KEY` from Netlify. Keep it in your local `.env`.
+
+---
+
+## [0.20.2] - 2026-12-14
+
+### Security
+
+- **All 7 open Dependabot alerts cleared.** `pnpm audit` now reports no known vulnerabilities at any severity. Each package was a transitive dependency with no in-range fix, so each is pinned forward in `pnpm.overrides`:
+  - `css-what` 6.2.2 → 8.1.0 (via `cheerio`; 3 advisories). Not reachable before the fix either: every selector MetaPeek passes to cheerio is a literal in `shared/parser.ts`, never page or user input.
+  - `glob` 13.0.7 → 14.0.9 and `minimatch` 10.2.6 → 11.0.12 (via `@vue/test-utils` → `js-beautify`; 4 advisories). Development-only.
+- **Vite GHSA-p4f5-76q4-ffq7** (critical, dev-server remote code execution when the server is exposed with `--host`): not affected — the tree resolves a single `vite` 8.4.2, and 8.4.0 onward carries the fix. The `pnpm.overrides` floors now sit at the patched releases (`vite@7` → `>=7.3.8`, and any 8.x below 8.3.7 → `>=8.3.7`) so a transitive dependency cannot pull a vulnerable one back in.
+- Removed `pnpm.auditConfig.ignoreCves`: `image-size` has left the dependency tree, so the two ignored CVEs no longer apply to anything. SECURITY-AUDIT.md O-9 is closed.
+
+### Documentation
+
+- README brought up to date: TypeScript 6.0, VueUse 15, `@nuxtjs/seo` 6.2 and pnpm (not Yarn) as the prerequisite; the `meta.og.*` shape in the API examples; `413`/`422` in the error table; the 503 window described as rolling; current project structure and test counts; the post-deploy rate-limit check.
+- Corrected the header comments in `server/api/fetch.post.ts` and `analyze.get.ts`, which still said rate limiting was done by Netlify.
 
 ---
 

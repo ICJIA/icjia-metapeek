@@ -22,6 +22,8 @@ export interface ProxyLogEntry {
   level: LogLevel;
   requestId: string;
   event: string;
+  /** API route that handled the request, when more than one logs this event. */
+  path?: string;
   url?: string;
   finalUrl?: string;
   statusCode?: number;
@@ -113,6 +115,7 @@ export function log(entry: ProxyLogEntry): void {
 export function logSuccess(data: {
   requestId: string;
   url: string;
+  path?: string;
   finalUrl: string;
   statusCode: number;
   timing: number;
@@ -126,6 +129,7 @@ export function logSuccess(data: {
     level: "info",
     requestId: data.requestId,
     event: "fetch_success",
+    path: data.path,
     url: sanitizeUrlForLogging(data.url),
     finalUrl:
       data.finalUrl !== data.url

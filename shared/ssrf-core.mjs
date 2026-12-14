@@ -153,3 +153,20 @@ export function isPrivateIpv6(ip) {
 
   return false;
 }
+
+/**
+ * Ports MetaPeek will connect to. A web page lives on a web port; without
+ * this list the proxy and the renderer would open a TLS connection to any
+ * port of any public host on a stranger's behalf — a port scanner with
+ * MetaPeek's address on it. `""` is the scheme's default port (the WHATWG
+ * parser reports 443 on https and 80 on http that way).
+ */
+export const ALLOWED_PORTS = Object.freeze(["", "80", "443", "8080", "8443"]);
+
+/**
+ * @param {string | number | undefined | null} port - `URL.port`, or a number
+ * @returns {boolean} true when a connection to this port is permitted
+ */
+export function isAllowedPort(port) {
+  return ALLOWED_PORTS.includes(port === undefined || port === null ? "" : String(port));
+}

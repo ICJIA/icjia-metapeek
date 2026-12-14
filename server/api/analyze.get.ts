@@ -3,7 +3,7 @@
  * parses meta tags, runs diagnostics, and computes a quality score.
  *
  * GET /api/analyze?url=<encoded-url>
- * Rate limited via Netlify (see config export at bottom).
+ * Rate limited in the application (server/middleware/rate-limit.ts).
  *
  * @module server/api/analyze.get
  */

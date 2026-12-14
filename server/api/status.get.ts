@@ -24,6 +24,7 @@
 
 import { defineEventHandler, setResponseHeader } from "h3";
 import { RATE_LIMIT } from "#shared/rate-limit-config.mjs";
+import { supabaseCredentials } from "#shared/error-log-core.mjs";
 
 /** Window totals from request_log. */
 interface UsageWindow {
@@ -122,9 +123,9 @@ export async function buildStatus(deps: StatusDeps): Promise<StatusPayload> {
     retentionDays: { requestLog: 90, errorLog: 90 },
   };
 
-  const url = env?.SUPABASE_URL;
-  const secretKey = env?.SUPABASE_SECRET_KEY;
-  if (!url || !secretKey) return payload;
+  const credentials = supabaseCredentials(env);
+  if (!credentials) return payload;
+  const { url, key: secretKey } = credentials;
 
   payload.checks.supabase.configured = true;
   const endpoint = `${url.replace(/\/+$/, "")}/rest/v1/rpc/status_summary`;

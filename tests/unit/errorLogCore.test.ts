@@ -1,7 +1,8 @@
 /**
  * @fileoverview Tests for shared/error-log-core.mjs — the durable error sink.
  *
- * One job: insert one row into the Supabase `error_log` table over PostgREST,
+ * One job: insert one row into the Supabase `error_log` table through the
+ * log_error RPC,
  * and never let that insert hurt the request it is reporting on. Every path
  * out of persistError resolves (true = the row landed, false = it did not);
  * nothing throws, nothing hangs past its timeout, and only the allowed
@@ -10,7 +11,11 @@
  */
 
 import { describe, it, expect, vi } from "vitest";
-import { persistError, classifyBlockReason } from "#shared/error-log-core.mjs";
+import {
+  persistError,
+  classifyBlockReason,
+  supabaseCredentials,
+} from "#shared/error-log-core.mjs";
 
 const ENV = {
   SUPABASE_URL: "https://stub.supabase.co",
@@ -37,20 +42,19 @@ function okFetch() {
 }
 
 describe("persistError", () => {
-  it("posts the row to error_log with service-role headers and no return payload", async () => {
+  it("posts the row to the log_error RPC, wrapped as p_row", async () => {
     const fetchImpl = okFetch();
     const ok = await persistError(ENTRY, { env: ENV, fetchImpl });
 
     expect(ok).toBe(true);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe("https://stub.supabase.co/rest/v1/error_log");
+    expect(url).toBe("https://stub.supabase.co/rest/v1/rpc/log_error");
     expect(init.method).toBe("POST");
     const headers = init.headers as Record<string, string>;
     expect(headers.apikey).toBe(ENV.SUPABASE_SECRET_KEY);
     expect(headers.Authorization).toBe(`Bearer ${ENV.SUPABASE_SECRET_KEY}`);
-    expect(headers.Prefer).toBe("return=minimal");
-    expect(JSON.parse(String(init.body))).toMatchObject({
+    expect(JSON.parse(String(init.body)).p_row).toMatchObject({
       level: "error",
       event: "fetch_error",
       scope: "api",
@@ -114,7 +118,7 @@ describe("persistError", () => {
       },
       { env: ENV, fetchImpl },
     );
-    const body = JSON.parse(String((fetchImpl.mock.calls[0] as unknown as [string, RequestInit])[1].body));
+    const body = JSON.parse(String((fetchImpl.mock.calls[0] as unknown as [string, RequestInit])[1].body)).p_row;
     expect(body.error.length).toBeLessThanOrEqual(500);
     expect(body.stack.length).toBeLessThanOrEqual(2000);
     expect(body.user_agent.length).toBeLessThanOrEqual(300);
@@ -130,7 +134,7 @@ describe("persistError", () => {
       { ...ENTRY, target_url: "https://example.com/page?token=hunter2&x=1" },
       { env: ENV, fetchImpl },
     );
-    const body = JSON.parse(String((fetchImpl.mock.calls[0] as unknown as [string, RequestInit])[1].body));
+    const body = JSON.parse(String((fetchImpl.mock.calls[0] as unknown as [string, RequestInit])[1].body)).p_row;
     expect(body.target_url).not.toContain("hunter2");
     expect(body.target_url).toContain("x=1");
     expect(body.target_url).toContain("REDACTED");
@@ -147,7 +151,7 @@ describe("persistError", () => {
       },
       { env: ENV, fetchImpl },
     );
-    const body = JSON.parse(String((fetchImpl.mock.calls[0] as unknown as [string, RequestInit])[1].body));
+    const body = JSON.parse(String((fetchImpl.mock.calls[0] as unknown as [string, RequestInit])[1].body)).p_row;
     expect(body.error).not.toContain("hunter2");
     expect(body.error).toContain("REDACTED");
     expect(body.stack).not.toContain("hunter2");
@@ -161,7 +165,7 @@ describe("persistError", () => {
       { ...ENTRY, target_url: "https://admin:hunter2@staging.example.com/page?x=1" },
       { env: ENV, fetchImpl },
     );
-    const body = JSON.parse(String((fetchImpl.mock.calls[0] as unknown as [string, RequestInit])[1].body));
+    const body = JSON.parse(String((fetchImpl.mock.calls[0] as unknown as [string, RequestInit])[1].body)).p_row;
     expect(body.target_url).not.toContain("hunter2");
     expect(body.target_url).not.toContain("admin");
     expect(body.target_url).toContain("staging.example.com/page");
@@ -173,7 +177,7 @@ describe("persistError", () => {
       { ...ENTRY, ip: "203.0.113.9", secret: "x" } as never,
       { env: ENV, fetchImpl },
     );
-    const body = JSON.parse(String((fetchImpl.mock.calls[0] as unknown as [string, RequestInit])[1].body));
+    const body = JSON.parse(String((fetchImpl.mock.calls[0] as unknown as [string, RequestInit])[1].body)).p_row;
     expect(body.ip).toBeUndefined();
     expect(body.secret).toBeUndefined();
     expect(JSON.stringify(body)).not.toContain("203.0.113.9");
@@ -217,5 +221,46 @@ describe("redaction and text hygiene added in 0.19.0", () => {
     expect(cleanText("abcdef", 3)).toBe("abc");
     expect(cleanText("\u0000")).toBeUndefined();
     expect(cleanText(42)).toBeUndefined();
+  });
+});
+
+describe("supabaseCredentials", () => {
+  const URL_ = "https://stub.supabase.co";
+
+  it("prefers the restricted publishable key when both keys are present", () => {
+    // Both functions share one environment with the Chromium renderer, so
+    // whichever key is used is the key a renderer escape would find. The app
+    // must reach for the one that can only call three functions.
+    expect(
+      supabaseCredentials({
+        SUPABASE_URL: URL_,
+        SUPABASE_PUBLISHABLE_KEY: "sb_publishable_stub",
+        SUPABASE_SECRET_KEY: "sb_secret_stub",
+      }),
+    ).toEqual({ url: URL_, key: "sb_publishable_stub", restricted: true });
+  });
+
+  it("falls back to the secret key for a deployment that has not switched", () => {
+    expect(
+      supabaseCredentials({ SUPABASE_URL: URL_, SUPABASE_SECRET_KEY: "sb_secret_stub" }),
+    ).toEqual({ url: URL_, key: "sb_secret_stub", restricted: false });
+  });
+
+  it("returns null without a URL or without any key", () => {
+    expect(supabaseCredentials({ SUPABASE_PUBLISHABLE_KEY: "k" })).toBeNull();
+    expect(supabaseCredentials({ SUPABASE_URL: URL_ })).toBeNull();
+    expect(supabaseCredentials(undefined)).toBeNull();
+  });
+
+  it("persistError authenticates with the publishable key when it is set", async () => {
+    const fetchImpl = vi.fn(async () => new Response(null, { status: 204 }));
+    await persistError(ENTRY, {
+      env: { ...ENV, SUPABASE_PUBLISHABLE_KEY: "sb_publishable_stub" },
+      fetchImpl,
+    });
+    const [, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    const headers = init.headers as Record<string, string>;
+    expect(headers.apikey).toBe("sb_publishable_stub");
+    expect(headers.Authorization).toBe("Bearer sb_publishable_stub");
   });
 });

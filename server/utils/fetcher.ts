@@ -463,7 +463,8 @@ const IMAGE_PROBE_TIMEOUT_MS = 5_000;
  * is missing in practice, not just missing in markup (parity with the CLI's
  * "og:image URL is not reachable" verdict).
  *
- * Full SSRF validation + DNS pinning, HEAD first with a ranged-GET fallback
+ * Full SSRF validation + DNS pinning (http:// permitted — see below), HEAD
+ * first with a ranged-GET fallback
  * for servers that reject HEAD. Redirect responses count as reachable (CDNs
  * front most og:images). Probe failures (timeouts, TLS errors) return {} —
  * unknown must never penalize a page.
@@ -472,9 +473,17 @@ const IMAGE_PROBE_TIMEOUT_MS = 5_000;
  */
 export async function probeImageUrl(imageUrl: string): Promise<ImageProbeResult> {
   try {
-    const validation = await validateUrl(imageUrl);
+    // http:// is allowed here and nowhere else. Scrapers do fetch an
+    // http:// og:image, so refusing to look would report a working image as
+    // unreachable — and that verdict caps the grade at F. The probe returns
+    // a status and a content type only, never the body, and every other
+    // SSRF rule still applies.
+    const validation = await validateUrl(imageUrl, { allowHttp: true });
     if (!validation.ok) {
-      // Invalid or private-address image URLs can never work as og:image.
+      // A port MetaPeek declines to connect to says nothing about whether
+      // the image works for a scraper: unknown, which never penalizes.
+      if (validation.code === "port") return {};
+      // A private or unresolvable address can never work as og:image.
       return { reachable: false };
     }
 

@@ -1,12 +1,13 @@
 // tests/security/ssrf.test.ts
 // Comprehensive SSRF protection tests
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import {
   validateUrl,
   isPrivateIp,
   isPrivateIpv6,
 } from "../../server/utils/proxy";
+import { isAllowedPort } from "#shared/ssrf-core.mjs";
 
 describe("SSRF Protection", () => {
   describe("isPrivateIp - IPv4 Private Ranges", () => {
@@ -293,4 +294,80 @@ describe("validateUrl — control characters", () => {
       expect(result.reason).toBe("URL contains control characters");
     },
   );
+});
+
+describe("validateUrl — port allow-list", () => {
+  it("accepts the default port and the common web ports", async () => {
+    for (const url of [
+      "https://example.com/",
+      "https://example.com:443/",
+      "https://example.com:8443/",
+    ]) {
+      expect((await validateUrl(url)).ok, url).toBe(true);
+    }
+    for (const port of ["", "80", "443", "8080", "8443", 443, undefined, null]) {
+      expect(isAllowedPort(port), String(port)).toBe(true);
+    }
+  });
+
+  it("refuses every other port — MetaPeek is not a port scanner", async () => {
+    for (const port of [21, 22, 25, 110, 3306, 5432, 6379, 9200, 11211, 27017]) {
+      const result = await validateUrl(`https://example.com:${port}/`);
+      expect(result.ok, String(port)).toBe(false);
+      expect(result.code).toBe("port");
+      expect(result.reason).toMatch(/not allowed/);
+      expect(isAllowedPort(port)).toBe(false);
+    }
+  });
+
+  it("still reports an internal address as internal, whatever the port", async () => {
+    const result = await validateUrl("https://127.0.0.1:6379/");
+    expect(result.ok).toBe(false);
+    expect(result.code).toBeUndefined();
+    expect(result.reason).toBe("Internal addresses are not allowed");
+  });
+});
+
+describe("validateUrl — allowHttp (og:image probe only)", () => {
+  it("rejects http:// in production by default", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    try {
+      const result = await validateUrl("http://example.com/card.png");
+      expect(result.ok).toBe(false);
+      expect(result.reason).toMatch(/Only HTTPS/);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("accepts http:// in production when the caller opts in", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    try {
+      const result = await validateUrl("http://example.com/card.png", { allowHttp: true });
+      expect(result.ok).toBe(true);
+      expect(result.resolvedAddresses).toBeDefined();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("opting in relaxes the scheme and nothing else", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    try {
+      for (const url of [
+        "http://169.254.169.254/latest/meta-data",
+        "http://localhost/card.png",
+        "http://10.0.0.1/card.png",
+        "ftp://example.com/card.png",
+        "file:///etc/passwd",
+      ]) {
+        expect((await validateUrl(url, { allowHttp: true })).ok, url).toBe(false);
+      }
+      const port = await validateUrl("http://example.com:6379/card.png", { allowHttp: true });
+      expect(port.ok).toBe(false);
+      expect(port.code).toBe("port");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });

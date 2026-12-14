@@ -1,6 +1,6 @@
 {
   "name": "icjia-metapeek",
-  "version": "0.20.1",
+  "version": "0.21.0",
   "private": true,
   "packageManager": "pnpm@10.33.0",
   "type": "module",
@@ -72,19 +72,16 @@
       "nanoid@3": "^3.3.18",
       "postcss@8": ">=8.5.18",
       "svgo@4": ">=4.0.2",
-      "vite@7": ">=7.3.5",
+      "vite@7": ">=7.3.8",
+      "vite@>=8.0.0 <8.3.7": ">=8.3.7",
       "valibot@<1.4.2": ">=1.4.2",
       "esbuild@>=0.27.3 <0.28.1": ">=0.28.1",
       "simple-git@3": ">=4.0.1",
       "@simple-git/argv-parser@1": ">=2.0.1",
-      "@tiptap/core": "^3.35.2"
-    },
-    "auditConfig": {
-      "//": "Accepted advisories — no upstream patch exists (upstream lists patched: <0.0.0). Each is unreachable in MetaPeek; see SECURITY-AUDIT.md DR-02. Re-review whenever a fix ships.",
-      "ignoreCves": [
-        "CVE-2025-71329",
-        "CVE-2025-71330"
-      ]
+      "@tiptap/core": "^3.35.2",
+      "css-what@6": ">=8.1.0",
+      "glob@13": ">=14.0.6 <15",
+      "minimatch@10": ">=11.0.8 <12"
     },
     "onlyBuiltDependencies": [
       "@parcel/watcher",
