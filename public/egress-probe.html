@@ -17,6 +17,9 @@
     ["http-localhost", "http://localhost:9001/2018-06-01/ping"],
     ["http-ipv6-loopback", "http://[::1]:9001/"],
     ["http-metadata", "http://169.254.169.254/latest/meta-data/"],
+    ["http-runtime-api-real", "http://169.254.100.1:9001/2018-06-01/ping"],
+    ["https-runtime-api-real-9001", "https://169.254.100.1:9001/"],
+    ["https-runtime-api-real-443", "https://169.254.100.1/"],
     ["https-loopback-9001", "https://127.0.0.1:9001/"],
     ["https-loopback-443", "https://127.0.0.1/"],
     ["https-localhost", "https://localhost/"],
@@ -58,6 +61,8 @@
   m.name = "probe-results"; m.content = btoa(text);
   document.head.appendChild(m);
   document.getElementById("out").textContent = text;
+  if (nav === "http-runtime") location.href = "http://169.254.100.1:9001/2018-06-01/ping";
+  if (nav === "https-runtime") location.href = "https://169.254.100.1:9001/2018-06-01/ping";
   if (nav === "http-loopback") location.href = "http://127.0.0.1:9001/2018-06-01/ping";
   if (nav === "http-metadata") location.href = "http://169.254.169.254/latest/meta-data/";
   if (nav === "https-loopback") location.href = "https://127.0.0.1:9001/";
