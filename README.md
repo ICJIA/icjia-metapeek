@@ -1239,7 +1239,7 @@ Five of the ten residual items from the audit below are closed, plus two finding
 
 Also enabled on the repository: GitHub secret scanning with push protection, and CodeQL code scanning.
 
-**How the renderer change was verified.** Against a local Chromium 160 with the real handler: pages with third-party bundles and cross-host redirects render; from inside a rendered page, `fetch()` and navigation to a listener on `127.0.0.1`, to `localhost`, `[::1]`, `169.254.169.254`, `10.0.0.1` and an off-list port all fail, and the loopback listener records zero connections. The proxy's own behaviour is covered by `tests/security/egressProxy.test.ts`.
+**How the renderer change was verified.** Against a local Chromium 160 with the real handler: pages with third-party bundles and cross-host redirects render; from inside a rendered page, `fetch()` and navigation to a listener on `127.0.0.1`, to `localhost`, `[::1]`, `169.254.169.254`, `10.0.0.1` and an off-list port all fail, and the loopback listener records zero connections. The proxy's own behaviour is covered by `tests/security/egressProxy.test.ts`. On Lambda (Deploy Preview, Chromium 158) three real pages rendered, including a cross-host redirect and a page that loads from third-party hosts; the in-page attack attempts were run against the local Chromium only.
 
 ### Audit — 2026-12-12 — Full red team / blue team (v0.19.0)
 
@@ -1285,7 +1285,7 @@ Also enabled on the repository: GitHub secret scanning with push protection, and
 | O-4 | Denied requests still write log rows; a flood grows the table (indexed, 90-day purge). | **Accepted** |
 | O-5 | Four or more addresses can still exhaust the global daily budget. | **Accepted** — it is a spend ceiling by design |
 | O-6 | `/api/ai-check` writes no success/error rows of its own. | **Closed in v0.21.0** |
-| O-7 | Netlify environment-variable scopes not checked; Deploy Previews may run on the memory-only limiter. | **To verify** |
+| O-7 | Netlify environment-variable scopes not checked; Deploy Previews may run on the memory-only limiter. | **Verified** — previews use the durable limiter and share production's counters |
 | O-8 | CSP keeps `'unsafe-inline'` and `img-src *`. | **Accepted** — unchanged since 2026-03 |
 | O-9 | 5 moderate advisories remain in the production tree with no in-range fix; none reachable with attacker input. | **Closed in v0.20.2** — `css-what`, `glob` and `minimatch` pinned forward; `pnpm audit` reports none |
 | O-10 | DNS validation runs outside the fetch deadline; extreme element nesting can still produce a 500. | **Accepted** — low |

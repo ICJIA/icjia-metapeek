@@ -112,8 +112,14 @@ stack, and successes go to the function log with the route name.
 
 - 437 unit, security and integration tests and 11 Playwright end-to-end tests pass; lint,
   typecheck and the production build are clean; `pnpm audit` reports no known vulnerabilities.
-- Renderer: the real handler against a local Chromium 160 (see O-2). On Lambda: see the release
-  notes for what was exercised on the Deploy Preview.
+- Renderer: the real handler against a local Chromium 160 (see O-2).
+- Renderer on Lambda (Deploy Preview, Chromium 158): `icjia.illinois.gov` rendered;
+  `illinois.gov` followed a redirect to another host and rendered; `react.dev`, which loads from
+  third-party hosts, rendered. **Not exercised on Lambda:** the in-page attack attempts (loopback,
+  metadata address). Those were run against the local Chromium only; the flags and the proxy are
+  the same code, but the Lambda run has not been repeated with a hostile page.
+- O-7 answered: the Deploy Preview reports Supabase configured, so previews use the durable
+  limiter — and share production's counters and daily budget.
 
 ---
 
@@ -313,7 +319,7 @@ Each is described in full in the table above; the notable details:
 | O-4 | Denied requests still write `request_log` rows; a flood grows the table (indexed on `at`; 90-day purge). | **Accepted** |
 | O-5 | Four or more addresses can still exhaust the global daily budget (RB-06). | **Accepted** — spend ceiling by design |
 | O-6 | `/api/ai-check` writes no success/error log rows of its own (the limiter's `request_log` row still records it). | **Closed in 0.21.0** |
-| O-7 | Netlify environment-variable scopes were not checked. If the Supabase variables are production-only, Deploy Previews run on the memory-only limiter. | **To verify** |
+| O-7 | Netlify environment-variable scopes were not checked. If the Supabase variables are production-only, Deploy Previews run on the memory-only limiter. | **Verified 2026-12-14** — previews have the Supabase variables and use the durable limiter. They share production's counters, so testing on a preview spends the production budget |
 | O-8 | CSP keeps `'unsafe-inline'` and `img-src *` (RT-02, RT-08). | **Accepted** — unchanged |
 | O-9 | 5 moderate advisories remain in the production tree with no in-range fix (`css-what` via cheerio; `minimatch` via Nuxt tooling), plus `image-size` CVE-2025-71329/71330 on the ignore list. None is reachable with attacker input at runtime. | **Closed 2026-12-14 (0.20.2)** — `css-what` → 8.1.0, `glob` → 14.0.9 and `minimatch` → 11.0.12 pinned via `pnpm.overrides`; `image-size` had already left the tree, so the ignore list was removed. `pnpm audit` reports no known vulnerabilities |
 | O-10 | DNS validation runs outside the fetch deadline; pathologically deep element nesting can still throw in `.text()` (caught → 500). | **Accepted** — low |
