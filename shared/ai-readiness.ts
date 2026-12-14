@@ -70,17 +70,47 @@ function isBotBlocked(robotsTxt: string, botName: string): boolean {
   return false;
 }
 
+/** How deep an @graph inside an @graph is followed, and how many nodes are read in all. */
+const JSON_LD_MAX_DEPTH = 4;
+const JSON_LD_MAX_NODES = 200;
+
 /**
- * Extracts a value from JSON-LD structured data objects.
+ * Extracts a value from JSON-LD structured data objects: the first node that
+ * has `key`, reading each block's own properties and then the nodes of its
+ * `@graph` (the wrapper Yoast SEO and many site generators emit, where the
+ * dates and the author are on the nodes, not on the block). Bounded, since the
+ * data comes from the page under inspection.
  */
 function getJsonLdValue(
   structuredData: Array<Record<string, unknown>>,
   key: string,
 ): unknown {
-  for (const item of structuredData) {
-    if (item[key] !== undefined) {
-      return item[key];
+  let read = 0;
+  const visit = (node: unknown, depth: number): unknown => {
+    if (
+      depth > JSON_LD_MAX_DEPTH ||
+      read >= JSON_LD_MAX_NODES ||
+      typeof node !== "object" ||
+      node === null ||
+      Array.isArray(node)
+    ) {
+      return undefined;
     }
+    read++;
+    const item = node as Record<string, unknown>;
+    if (item[key] !== undefined) return item[key];
+    const graph = item["@graph"];
+    if (Array.isArray(graph)) {
+      for (const child of graph) {
+        const found = visit(child, depth + 1);
+        if (found !== undefined) return found;
+      }
+    }
+    return undefined;
+  };
+  for (const item of structuredData) {
+    const found = visit(item, 0);
+    if (found !== undefined) return found;
   }
   return undefined;
 }

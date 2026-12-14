@@ -51,6 +51,11 @@ A full axe-core (WCAG 2.1 AA) accessibility audit was performed on 2026-03-26 us
 
 ---
 
+## [Unreleased]
+
+### Fixed
+
+- **AI readiness reads JSON-LD inside `@graph`.** A page whose structured data is one block of the form `{ "@context": …, "@graph": [ … ] }` (what Yoast SEO and many site generators emit) has its dates and author on the graph's nodes. Content Freshness and Authorship read only a block's own properties, so such a page was told "No published or modified date found" while having both. The lookup now reads each block and then its graph's nodes (a graph inside a graph too, to a depth of 4 and 200 nodes in all, since the data is the inspected page's). A block's own properties still come first. Found on drafter.dev. Tests: `tests/unit/aiReadinessGraph.test.ts`.
 ## [0.23.0] - 2026-12-14
 
 ### Added
