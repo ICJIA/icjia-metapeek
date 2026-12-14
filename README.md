@@ -1230,7 +1230,7 @@ Five of the ten residual items from the audit below are closed, plus two finding
 
 | Item | What changed |
 |------|--------------|
-| O-1 | The app no longer needs the service-role key. It authenticates with the publishable key, which can execute three functions and touch no table (`docs/migrations/2026-12-14-0.21.0-restricted-app-key.sql`). Chromium is also launched without the function's credentials in its environment. **Closed once `SUPABASE_SECRET_KEY` is removed from the hosting environment.** |
+| O-1 | The app no longer needs the service-role key. It authenticates with the publishable key, which can execute three functions and touch no table (`docs/migrations/2026-12-14-0.21.0-restricted-app-key.sql`). Chromium is also launched without the function's credentials in its environment. **Closed 2026-12-14:** `SUPABASE_SECRET_KEY` has been removed from the hosting environment and production verified on the publishable key alone. |
 | O-2 | The renderer loads sub-resources and follows redirects to other public hosts, through an in-process egress proxy that validates and pins every host (`shared/egress-proxy.mjs`). |
 | O-6 | `/api/ai-check` logs blocked requests, successes and faults like the other routes. |
 | O-9 | No known advisories remain (v0.20.2). |
@@ -1279,7 +1279,7 @@ Also enabled on the repository: GitHub secret scanning with push protection, and
 
 | ID | Item | Status |
 |----|------|--------|
-| O-1 | The Supabase service-role key is in the renderer's environment; a Chromium escape could read it. Give the renderer a role limited to the rate-limit RPC and error inserts. | **Fixed in v0.21.0** — closed once the secret key is removed from the hosting environment |
+| O-1 | The Supabase service-role key is in the renderer's environment; a Chromium escape could read it. Give the renderer a role limited to the rate-limit RPC and error inserts. | **Closed 2026-12-14** (v0.21.0) — the secret key has been removed from the hosting environment |
 | O-2 | The renderer blocks every hostname but the target, so apex→www redirects and SPAs that load bundles from a CDN host do not render. | **Closed in v0.21.0** — egress proxy |
 | O-3 | CLI: DNS re-resolution window after validation; newline spoofing of output lines; no URL cap in sitemap mode. | **Open** — low |
 | O-4 | Denied requests still write log rows; a flood grows the table (indexed, 90-day purge). | **Accepted** |

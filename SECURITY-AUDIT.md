@@ -76,8 +76,11 @@ cannot be filled with arbitrary keys either. Verified live: three calls with `wi
 spaced seconds apart count 1, 2, 3 and the third is denied.
 **Also.** Chromium is launched with a scrubbed environment. That is a speed bump — code running as
 the same user can read the parent process — which is why the boundary is the key's privileges.
-**Still required.** The secret key must be removed from the Netlify environment after 0.21.0 is
-live. Until then the fallback keeps it loaded and O-1 is mitigated, not closed.
+**Closed 2026-12-14.** `SUPABASE_SECRET_KEY` was deleted from the Netlify environment and
+production redeployed (commit `0b8fd90`). On that deploy, with only the publishable key available:
+`/api/status` reports Supabase reachable, an analyze request advanced the durable rate-limit
+counter, and a blocked request wrote its `error_log` row. The secret key now exists only in a
+local `.env`, for `./logs.sh`.
 
 ### O-2 — The renderer loads other hosts, through a validating proxy
 
@@ -313,7 +316,7 @@ Each is described in full in the table above; the notable details:
 
 | ID | Item | Status |
 |----|------|--------|
-| O-1 | `SUPABASE_SECRET_KEY` (service role) is in the renderer's environment. A Chromium escape still reads it. Give `fetch-spa` a dedicated Postgres role limited to `check_rate_limits` and `INSERT` on `error_log`. | **Fixed in 0.21.0** — the whole app runs on a key limited to three functions; closed once the secret key is removed from the hosting environment. See the 2026-12-14 scan |
+| O-1 | `SUPABASE_SECRET_KEY` (service role) is in the renderer's environment. A Chromium escape still reads it. Give `fetch-spa` a dedicated Postgres role limited to `check_rate_limits` and `INSERT` on `error_log`. | **Closed 2026-12-14** — the whole app runs on a key limited to three functions, and the secret key has been removed from the hosting environment. See the 2026-12-14 scan |
 | O-2 | The renderer blocks every hostname except the target, so apex→www redirects and SPAs that load bundles from a CDN host fail to render. Lifting it safely needs per-host validation and pinning. | **Closed in 0.21.0** — validating egress proxy. See the 2026-12-14 scan |
 | O-3 | CLI: validates DNS, then `urlopen` resolves again (rebinding window, blind); newlines in page values can spoof output lines; sitemap mode has no URL cap. | **Open** — low |
 | O-4 | Denied requests still write `request_log` rows; a flood grows the table (indexed on `at`; 90-day purge). | **Accepted** |

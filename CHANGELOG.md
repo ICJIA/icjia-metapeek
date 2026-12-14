@@ -77,6 +77,8 @@ A full axe-core (WCAG 2.1 AA) accessibility audit was performed on 2026-03-26 us
 2. Check `/api/status` reports `checks.supabase.ok: true`.
 3. Remove `SUPABASE_SECRET_KEY` from Netlify. Keep it in your local `.env`.
 
+All three were completed for metapeek.icjia.app on 2026-12-14; O-1 is closed.
+
 ---
 
 ## [0.20.2] - 2026-12-14
