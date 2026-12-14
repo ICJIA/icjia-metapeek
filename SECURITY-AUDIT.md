@@ -63,9 +63,17 @@ against the live project with the publishable key: the three functions work; `SE
 `DELETE` on all three tables return `42501`.
 **What a leaked publishable key can do.** Spend the rate-limit budget (the API answers 503 until
 the window resets), write junk log rows, read the aggregates `/api/status` already publishes. It
-cannot read `request_log` or `error_log`, delete rows, or lower a counter. `check_rate_limits` now
-rejects more than 8 checks, keys over 200 characters, and windows or limits outside what the tier
-table could produce, so the table cannot be flooded with arbitrary keys in one call.
+cannot read `request_log` or `error_log`, delete rows, or lower or reset a counter.
+**The window had to stop being caller-supplied.** `check_rate_limits` resets a bucket when its
+stored window looks expired, and it took the window length from the request. That was harmless
+while only the service role could call it. With `anon` able to, anyone holding the key could send
+`window_seconds: 1` for `g:d` and zero the site-wide budget — or their own per-IP counters — on
+demand, which is a rate-limit bypass, not just a denial of service. Caught by an automated review
+of the first version of this migration, before it was relied on. The function now derives the
+window from the key's shape (`m:` 60 s, `d:` and `g:d` 86,400 s), ignores `window_seconds`, and
+rejects any key that is not one of the shapes `shared/rate-limit-core.mjs` builds, so the table
+cannot be filled with arbitrary keys either. Verified live: three calls with `window_seconds: 1`
+spaced seconds apart count 1, 2, 3 and the third is denied.
 **Also.** Chromium is launched with a scrubbed environment. That is a speed bump — code running as
 the same user can read the parent process — which is why the boundary is the key's privileges.
 **Still required.** The secret key must be removed from the Netlify environment after 0.21.0 is

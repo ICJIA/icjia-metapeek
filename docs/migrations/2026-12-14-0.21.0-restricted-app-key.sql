@@ -21,7 +21,7 @@
 -- budget (a denial of service that lasts until the window resets), write
 -- junk log rows, and read the same aggregates /api/status already
 -- publishes. It cannot read request_log or error_log, delete anything, or
--- lower a counter. Treat it as a secret anyway: nothing in the browser
+-- lower or reset a counter (the window is fixed per bucket — see below). Treat it as a secret anyway: nothing in the browser
 -- needs it, and it must never be put in client code.
 --
 -- Rollback: revoke the three anon grants at the bottom (and set
@@ -78,11 +78,25 @@ begin
 end;
 $function$;
 
--- ── check_rate_limits: bound what a caller may ask for ─────────────
--- Unchanged in behaviour for the app, which always sends three well-formed
--- checks. The bounds exist because the caller is no longer assumed to be
--- the service role: no unbounded arrays, no unbounded keys, no windows or
--- limits outside anything the tier table could produce.
+-- ── check_rate_limits: the caller names a bucket, the database owns its rules ──
+-- Unchanged in behaviour for the app. What changed is what is trusted,
+-- because the caller is no longer assumed to be the service role:
+--
+-- * The window comes from the key, not from the request. A bucket's key
+--   says what kind it is (per-minute, per-day, site-wide day) and the
+--   window follows from that here. If the caller chose the window, anyone
+--   holding the key could send window_seconds = 1 for `g:d` and reset the
+--   site-wide budget — or their own per-IP counters — at will: the reset
+--   branch below fires whenever the stored window looks expired.
+--   `window_seconds` in the payload is accepted and ignored.
+-- * Only keys of the shapes shared/rate-limit-core.mjs builds are accepted,
+--   so the table cannot be filled with arbitrary keys.
+-- * At most 8 checks per call, and a sane `max`.
+--
+-- `max` stays caller-supplied: it only decides the verdict returned to that
+-- caller, so lying about it changes nothing for anyone else.
+-- (Applied as migrations `restricted_app_key_v1` and `_v2`; this file is
+-- the combined result.)
 create or replace function public.check_rate_limits(p_checks jsonb, p_log jsonb default null::jsonb)
 returns jsonb
 language plpgsql
@@ -107,17 +121,24 @@ begin
   end if;
 
   for v_check in select * from jsonb_array_elements(p_checks) loop
-    v_key    := v_check->>'key';
-    v_window := (v_check->>'window_seconds')::int;
-    v_max    := (v_check->>'max')::int;
+    v_key := v_check->>'key';
+    v_max := (v_check->>'max')::int;
 
-    if v_key is null or v_window is null or v_max is null then
+    if v_key is null or v_max is null then
       raise exception 'malformed check entry: %', v_check;
     end if;
-    if length(v_key) not between 1 and 200
-       or v_window not between 1 and 86400
-       or v_max not between 0 and 1000000 then
+    if v_max not between 0 and 1000000 then
       raise exception 'check entry out of bounds';
+    end if;
+
+    -- The window is a property of the bucket, never of the request.
+    v_window := case
+      when v_key ~ '^s?m:(trusted|default):[0-9a-z]{1,64}$' then 60
+      when v_key ~ '^s?d:[0-9a-z]{1,64}$' then 86400
+      when v_key in ('g:d', 'sg:d') then 86400
+    end;
+    if v_window is null then
+      raise exception 'unknown rate-limit key';
     end if;
 
     insert into rate_limits as r (key, window_start, count)
