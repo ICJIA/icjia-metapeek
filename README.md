@@ -7,7 +7,7 @@
 **Live app:** [https://metapeek.icjia.app](https://metapeek.icjia.app)
 
 [![Netlify Status](https://api.netlify.com/api/v1/badges/e2999615-35c5-44fa-8486-fc7c555c9916/deploy-status)](https://app.netlify.com/projects/clinquant-lily-1beabe/deploys)
-[![Tests](https://img.shields.io/badge/tests-437%20passing-brightgreen)](https://github.com/ICJIA/icjia-metapeek)
+[![Tests](https://img.shields.io/badge/tests-459%20passing-brightgreen)](https://github.com/ICJIA/icjia-metapeek)
 [![Nuxt](https://img.shields.io/badge/Nuxt-4.7.1-00DC82?style=flat&logo=nuxt.js)](https://nuxt.com/)
 [![Nuxt UI](https://img.shields.io/badge/Nuxt%20UI-4.13.2-00DC82?style=flat&logo=nuxt.js)](https://ui.nuxt.com/)
 [![Vue](https://img.shields.io/badge/Vue-3.5.47-4FC08D?style=flat&logo=vue.js)](https://vuejs.org/)
@@ -647,7 +647,7 @@ MetaPeek runs a server-side proxy that fetches arbitrary user-supplied URLs, so 
 | 2026-05-26 | Supply-chain CVEs + header baseline | 3 CVEs pinned out; CSP, COOP/CORP, Permissions-Policy hardened |
 | 2026-03-26 | Full red team / blue team audit | 0 critical, 3 high, 5 medium, 4 low — posture **GOOD** |
 
-`pnpm audit` reports **no known vulnerabilities** at any severity, in production or development dependencies, as of v0.21.0 (2026-12-14), and no advisory is on an ignore list. The packages that once needed `pnpm.auditConfig.ignoreCves` (`extract-zip`, `image-size`) have left the dependency tree, so that list was removed; transitive packages with no in-range fix are pinned forward through `pnpm.overrides`.
+`pnpm audit` reports **no known vulnerabilities** at any severity, in production or development dependencies, as of v0.22.0 (2026-12-14), and no advisory is on an ignore list. The packages that once needed `pnpm.auditConfig.ignoreCves` (`extract-zip`, `image-size`) have left the dependency tree, so that list was removed; transitive packages with no in-range fix are pinned forward through `pnpm.overrides`.
 
 Drift is now caught by [`.github/workflows/audit.yml`](.github/workflows/audit.yml), which re-runs the production audit weekly and on every dependency change — the control that was missing while the 2026-08-24 drift accumulated.
 
@@ -781,7 +781,7 @@ icjia-metapeek/
 │   ├── security-testing-guide.md
 │   ├── logging-and-monitoring.md
 │   └── initial-package-json.md
-├── tests/                   # Test suites (437 passing)
+├── tests/                   # Test suites (459 passing)
 │   ├── unit/                # Vitest unit tests
 │   │   ├── useMetaParser.test.ts
 │   │   ├── useDiagnostics.test.ts
@@ -808,6 +808,7 @@ icjia-metapeek/
 │   │   ├── proxy.test.ts            # Proxy utilities
 │   │   ├── hostileHtml.test.ts      # Linear-time extraction on hostile input
 │   │   ├── egressProxy.test.ts      # Renderer egress proxy: what it tunnels and what it refuses
+│   │   ├── redBlue2026-12-14.test.ts # Regression tests for the 2026-12-14 audit findings
 │   │   └── fetchSpaPinning.test.ts  # Chromium network confinement + version pin
 │   ├── integration/
 │   │   └── cli-parity.test.ts       # CLI ↔ web scorer parity
@@ -964,7 +965,7 @@ pnpm audit             # Production CVE audit (high+critical only)
 
  Running `pnpm test:all` produces verbose output showing each test:
 
-**Unit, Security & Integration Tests (437 tests)** — Vitest with verbose reporter
+**Unit, Security & Integration Tests (459 tests)** — Vitest with verbose reporter
 
 ```
 ✓ tagDefaults > generateDefaultTags > title generation > uses og:title when available
@@ -1061,14 +1062,14 @@ All five phases are complete. For ongoing development:
 
 ### Testing Requirements
 
-- **Unit, security & integration tests:** 437 tests covering the isomorphic core (`shared/`), composables, utilities, report builders, the server proxy, and rate limiting
+- **Unit, security & integration tests:** 459 tests covering the isomorphic core (`shared/`), composables, utilities, report builders, the server proxy, and rate limiting
 - **E2E:** 11 Playwright tests — 6 accessibility (axe-core, zero WCAG 2.1 AA violations, plus keyboard navigation), 2 reset behavior, 3 SEO insights
 - **Lighthouse:** Accessibility score must be 100; Performance score must be ≥ 98 on mobile
 - **Manual testing:** Keyboard-only navigation must work
 - **Screen reader:** Test with NVDA or VoiceOver
 - **Linting:** Zero ESLint errors or warnings
 
-Run `pnpm test:all` to execute the complete test suite (437 unit/security/integration + 11 e2e = 448 tests).
+Run `pnpm test:all` to execute the complete test suite (459 unit/security/integration + 11 e2e = 470 tests).
 
 ### Accessibility Standards
 
@@ -1224,7 +1225,95 @@ git push origin main
 
 MetaPeek fetches arbitrary URLs on behalf of anonymous visitors. That one capability is the whole attack surface, so every audit concentrates on SSRF, resource exhaustion and abuse-cost control. Audits are listed **newest first**: the latest is shown in full, earlier ones are collapsed. The complete write-ups — reproduction details, reasoning and residual risk — are in [SECURITY-AUDIT.md](SECURITY-AUDIT.md).
 
-### Follow-up — 2026-12-14 — residual items closed (v0.21.0)
+### Audit — 2026-12-14 — Full red team / blue team (v0.22.0)
+
+**Result: 0 critical · 3 high · 2 medium · 8 low/info — all 13 fixed in v0.22.0.** Six items are accepted (below). No way was found to make either fetcher reach an internal address.
+
+**Why now.** v0.21.0 changed what the renderer can reach and which database key the app holds. Both were attacked again, along with everything else.
+
+**How it was done.**
+
+1. A hostile page was rendered by the real function on Lambda.
+2. Three independent red-team reviews ran in parallel: the renderer and its proxy; the Nitro server; the database, client and supply chain.
+3. Each finding was checked against the code before anything changed. The timings below are the reviewers' measurements on the unfixed code; each is now a regression test (`tests/security/redBlue2026-12-14.test.ts`).
+
+#### The hostile page, on Lambda
+
+A throwaway branch (never merged) served a page that tries to reach what it must not, and reported what the proxy saw. The first run proved nothing — the site's own Content-Security-Policy stopped the page's requests before they left — so the policy was removed on that branch only and the run repeated.
+
+| Attempt, from inside the rendered page | Result |
+|----------------------------------------|--------|
+| Plain HTTP to loopback, `localhost`, `[::1]`, `169.254.169.254` and the Lambda runtime API | Reached the proxy, answered 405, nothing forwarded |
+| HTTPS to loopback, link-local, `10.0.0.1`, `192.168.1.1`, `0.0.0.0`, a decimal-encoded address | Refused: not a public address |
+| Public names that resolve inward (`localtest.me`, a `nip.io` name) | Refused after resolution |
+| Ports 8081, 3000, 9001 | Refused: port not allowed |
+| Top-level navigation to the runtime API, HTTP and HTTPS | Refused; the function answered 400 |
+| Control: a public site | Loaded |
+
+Every attempt appears in the proxy's own record, so none went around it. The function's Node code could connect to the runtime API in the same invocation: the target was real. On Lambda it sits at `169.254.100.1:9001` — link-local, not loopback as the v0.21.0 notes assumed; both are refused.
+
+#### Red team — findings and fixes
+
+| ID | Severity | Finding | Fix (v0.22.0) |
+|----|----------|---------|---------------|
+| RB2-01 | High | Redacting the target URL for the log was quadratic and ran before the rate limiter. A URL with 20,000 parameters took 22 s; the function was killed and the request was never counted or logged | One-pass redaction; a target over 2,048 characters is dropped before it is parsed or stored |
+| RB2-02 | High | A page with no `<html>` element made every parser query quadratic: 80 KB of `<br>` took 15 s on the server and froze the tab in the browser | Rootless documents get a single root before they are queried |
+| RB2-03 | High | Nested `<h1>` multiplied their text — 110 KB in, 200 MB out, then an out-of-memory kill. List fields were unlimited: 4 MB of hreflang links made a 14 MB response | Heading text, lists and every returned string are capped |
+| RB2-04 | Medium | Chromium ran with the same-origin policy off. The bundled package enables `--disable-web-security` by default; once v0.21.0 let pages reach other hosts, a page could call any public API and read the answer back through MetaPeek | The three flags are filtered out; a test checks the installed package's real argument list |
+| RB2-05 | Medium | The database functions trusted their caller. With the publishable key: 8 checks and repeated keys per call (lock amplification), any 64-character key, uncapped log columns, no row ceilings, a counter that could overflow | At most 3 checks, no repeats, exact key shapes, capped columns, ceilings on all three tables (`docs/migrations/2026-12-14-0.22.0-rpc-hardening.sql`) |
+| RB2-06 | Low | The Chromium binary was pinned only by a release tag, which can be re-pointed; an environment variable could redirect the download | SHA-256 checked before unpacking; override removed |
+| RB2-07 | Low | The proxy's byte budget counted downloads only | Uploads count too |
+| RB2-08 | Low | Script stripping ran once, so removing one element could assemble another. No client code inserts that markup, so no exploit | Repeated until stable |
+| RB2-09 | Low | The rendered page was copied into Node before its size was checked; `<head>` was measured in characters, not bytes | Measured inside the page first; byte cap on `<head>` |
+| RB2-10 | Low | Renderer DNS lookups and browser shutdown had no time limit | 4 s and 3 s, then the process is killed |
+| RB2-11 | Low | `./logs.sh stats` printed two columns without the control-byte filter | Filtered |
+| RB2-12 | Low | A URL that could not be parsed was logged as its raw first 100 characters, credentials included. Caught by the automated review of the RB2-01 fix | Userinfo, query and fragment are cut first |
+| RB2-13 | Info | Chromium was driven over a loopback DevTools port; popups were not intercepted | Pipe transport; popups blocked |
+
+#### Residual risk — current list
+
+Closed items are omitted; this replaces the list in the 2026-12-12 audit.
+
+| ID | Item | Status |
+|----|------|--------|
+| O-3 | CLI: DNS re-resolution window after validation; newline spoofing of output lines; no URL cap in sitemap mode. | **Open** — low |
+| O-4 | Denied requests still write log rows. | **Accepted** — now capped at 2,000,000 rows |
+| O-5 | The site-wide daily budget is cheap to exhaust: about 1,000 trivial requests from four addresses, repeatable daily. | **Accepted** — it is a spend ceiling by design |
+| O-8 | CSP keeps `'unsafe-inline'` and `img-src *`. | **Accepted** — nothing reaches a script sink |
+| O-10 | The Nitro fetcher's DNS lookup is outside its deadline; extreme nesting can still produce a 500. | **Accepted** — low |
+| O-11 | The limiter fails open: if the database errors or takes over 2 s, that instance uses in-memory limits with no shared site-wide budget. | **Accepted** — failing closed would turn a database hiccup into an outage |
+| O-12 | Someone holding the publishable key can spend the site-wide budget, push one known address over its daily limit, and write log rows up to the ceilings. | **Accepted** — the key lives only in the hosting environment and cannot read or delete anything |
+| O-13 | Unknown paths are server-rendered without a rate limit; `/api/*` JSON carries HSTS and `nosniff` but not the page CSP. | **Accepted** — info |
+| O-14 | A renderer compromise could replace the cached Chromium binary on a warm instance. | **Accepted** — needs code execution in the function first |
+| O-15 | Several dependency overrides have no upper bound. | **Accepted** — CI installs from the frozen lockfile |
+| O-16 | Markdown export leaves bare URLs in page text clickable. | **Accepted** — visible, not disguised |
+
+#### Blue team — what held under attack
+
+| Defense | Result |
+|---------|--------|
+| Renderer egress, on Lambda | Nothing reached loopback, link-local, a private range or an off-list port, by request or by navigation |
+| Egress proxy | Encoded address forms never dialled as literals; one decision per host; no throwing path |
+| Address classification | Two reviewers independently found no gap, IPv4 or IPv6; fails closed |
+| DNS pinning | Covers the page, every redirect hop, the image probe, robots.txt, llms.txt and the sitemap |
+| Rate-limit keying | Only the platform address header is trusted; path encodings do not escape the limiter |
+| Database | No injection; a counter cannot be reset; `anon` can execute three functions and nothing else |
+| Client | No `v-html`, `innerHTML` or browser storage; no page value reaches an `href`; reports escaped |
+| CI and secrets | Read-only token, actions pinned to commits, nothing secret in the tree or its history |
+
+**Verification:** 459 unit, security and integration tests (22 new) and 11 Playwright end-to-end tests pass; lint, typecheck and the production build are clean; `pnpm audit` reports no known vulnerabilities. On Lambda, with the flags removed and the checksum enforced, `react.dev` rendered and `illinois.gov` followed a cross-host redirect.
+
+**Not verified:** that a flood can actually push the limiter past its 2-second timeout (O-11). It was not attempted against the live database.
+
+Also from this session: GitHub secret scanning with push protection and CodeQL are enabled; all Dependabot, code-scanning and secret-scanning alerts are closed.
+
+
+### Earlier audits
+
+Kept for audit and review. Each opens in place; the complete write-ups are in [SECURITY-AUDIT.md](SECURITY-AUDIT.md).
+
+<details>
+<summary><strong>2026-12-14 — Residual items closed (v0.21.0)</strong> — service-role key removed from the app, renderer egress proxy, web ports only, <code>http://</code> og:image fix</summary>
 
 Five of the ten residual items from the audit below are closed, plus two findings from a fresh read of the code.
 
@@ -1239,9 +1328,12 @@ Five of the ten residual items from the audit below are closed, plus two finding
 
 Also enabled on the repository: GitHub secret scanning with push protection, and CodeQL code scanning.
 
-**How the renderer change was verified.** Against a local Chromium 160 with the real handler: pages with third-party bundles and cross-host redirects render; from inside a rendered page, `fetch()` and navigation to a listener on `127.0.0.1`, to `localhost`, `[::1]`, `169.254.169.254`, `10.0.0.1` and an off-list port all fail, and the loopback listener records zero connections. The proxy's own behaviour is covered by `tests/security/egressProxy.test.ts`. On Lambda (Deploy Preview, Chromium 158) three real pages rendered, including a cross-host redirect and a page that loads from third-party hosts; the in-page attack attempts were run against the local Chromium only.
+**How the renderer change was verified.** Against a local Chromium 160 with the real handler: pages with third-party bundles and cross-host redirects render; from inside a rendered page, `fetch()` and navigation to a listener on `127.0.0.1`, to `localhost`, `[::1]`, `169.254.169.254`, `10.0.0.1` and an off-list port all fail, and the loopback listener records zero connections. The proxy's own behaviour is covered by `tests/security/egressProxy.test.ts`. On Lambda (Deploy Preview, Chromium 158) three real pages rendered, including a cross-host redirect and a page that loads from third-party hosts; the in-page attack attempts were run against the local Chromium only (they were repeated on Lambda in the v0.22.0 audit, above).
 
-### Audit — 2026-12-12 — Full red team / blue team (v0.19.0)
+</details>
+
+<details>
+<summary><strong>2026-12-12 — Full red team / blue team (v0.19.0)</strong> — 0 critical · 4 high · 5 medium · 12 low/info, all 21 fixed</summary>
 
 **Result: 0 critical · 4 high · 5 medium · 12 low/info — all 21 fixed in v0.19.0.** Ten residual items are open or explicitly accepted (below).
 
@@ -1306,7 +1398,8 @@ Also enabled on the repository: GitHub secret scanning with push protection, and
 
 **Verification:** 345 unit, security and integration tests and 8 Playwright end-to-end tests pass; lint, typecheck and the production build are clean; `pnpm audit --prod --audit-level high` exits clean.
 
-### Earlier audits
+</details>
+
 
 <details>
 <summary><strong>2026-08-24 — Dependency drift sweep + proxy hardening</strong> — 67 advisories → 0 actionable; SPA renderer DNS-pinned; production 502 on <code>/api/analyze</code> found and fixed</summary>
@@ -1377,19 +1470,22 @@ Three dependency CVEs (`undici`, `h3`, `fast-xml-parser`) pinned out via overrid
 - HTTPS only in production (the SPA renderer: always); web ports only (80, 443, 8080, 8443); control characters rejected; 2,048-character URL limit
 - Every redirect hop re-validated and re-pinned; 5 MB response cap enforced while streaming; 15-second wall-clock budget per fetch
 - Renderer: Chromium resolves no names and has no direct route out. Every request goes through a loopback proxy in the function that validates each hostname by the same rules, connects to the address it validated, tunnels TLS only (ports 443/8443), and caps hosts, connections and bytes per render. Loopback and link-local are not exempt from the proxy; WebRTC and QUIC are disabled
-- The deployed app holds no service-role key: its Supabase key can only execute `check_rate_limits`, `log_error` and `status_summary`
+- Chromium runs with the same-origin policy on (the bundled package's `--disable-web-security` is filtered out), is driven over a pipe, cannot open popups, and is verified by SHA-256 before it is unpacked
+- The deployed app holds no service-role key: its Supabase key can only execute `check_rate_limits`, `log_error` and `status_summary`, which accept only the calls the app makes and cap what they store
 
 **Rate limiting**
 
 - Enforced in the application against Supabase counters (atomic RPC), tiered by target and keyed on a hashed client IP (IPv6 by /64)
 - Site-wide daily budgets cap worst-case spend; no single client may hold more than 25% of one
 - A store outage falls back to a per-instance memory limiter; a rejected log row never disables the durable limiter
+- The limiter bounds its own work: an over-long target URL is dropped before it is parsed or stored
 - See [Rate Limits](#rate-limits) for the tier table. Paste-HTML mode involves no server request and is never limited
 
 **Input and output handling**
 
 - Strict request-body schema; unexpected fields rejected
-- Fetched HTML: executable scripts stripped in linear time (JSON-LD kept), body returned as text only, parsed with a backend that cannot amplify input
+- Fetched HTML: executable scripts stripped in linear time until stable (JSON-LD kept), body returned as text only, parsed with a backend that cannot amplify input
+- Parser output is bounded: every string, list and heading is capped, whatever the page contains
 - No fetched JavaScript is ever executed outside the isolated renderer
 - CSS colour values allow-listed before rendering; generated code, HTML, JSON and Markdown exports all escape page-derived values
 - Error messages sanitized; no stack traces in production responses

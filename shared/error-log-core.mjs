@@ -120,6 +120,22 @@ export function cleanText(value, cap) {
   return s.length > 0 ? s : undefined;
 }
 
+/**
+ * What is kept of a URL that could not be parsed or was too long to parse:
+ * the start of it, as signal, with the two places a credential can sit —
+ * userinfo and the query/fragment — cut away without parsing.
+ *
+ * @param {string} url
+ * @returns {string}
+ */
+function safePrefix(url) {
+  let prefix = url.slice(0, 200);
+  const cut = prefix.search(/[?#]/);
+  if (cut !== -1) prefix = prefix.slice(0, cut);
+  prefix = prefix.replace(/\/\/[^/]*@/, "//");
+  return prefix.slice(0, 100) + (url.length > prefix.length ? "..." : "");
+}
+
 /** Longest input redactUrlSecrets will parse; longer input is truncated. */
 const MAX_REDACT_INPUT = 4096;
 
@@ -133,7 +149,7 @@ const MAX_REDACT_INPUT = 4096;
 export function redactUrlSecrets(url) {
   // No valid target is longer than 2,048 characters; this function runs on
   // raw request input, before any length check, so it bounds its own work.
-  if (url.length > MAX_REDACT_INPUT) return url.slice(0, 100) + "...";
+  if (url.length > MAX_REDACT_INPUT) return safePrefix(url);
   try {
     const parsed = new URL(url);
     // Basic-auth userinfo is a credential for the TARGET site — never store
@@ -163,7 +179,7 @@ export function redactUrlSecrets(url) {
     if (redacted.size > 0) parsed.search = rebuilt.toString();
     return parsed.toString();
   } catch {
-    return url.length > 100 ? url.slice(0, 100) + "..." : url;
+    return safePrefix(url);
   }
 }
 

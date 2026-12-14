@@ -82,6 +82,19 @@ describe("RB2-01 — URL redaction on raw request input", () => {
     expect(result.length).toBeLessThan(200);
   });
 
+  it("keeps no credential from a URL it could not parse", () => {
+    const long = "https://alice:hunter2@a.example/path?token=abc&" + "x=1&".repeat(3000);
+    const kept = redactUrlSecrets(long);
+    expect(kept).not.toContain("hunter2");
+    expect(kept).not.toContain("alice");
+    expect(kept).not.toContain("abc");
+    expect(kept).toContain("a.example/path");
+
+    const broken = redactUrlSecrets("https://bob:pw@exa mple.com/p?api_key=zzz");
+    expect(broken).not.toContain("pw@");
+    expect(broken).not.toContain("zzz");
+  });
+
   it("is linear below the cap too", () => {
     const url = "https://a.example/?" + Array.from({ length: 400 }, (_, i) => `jwt${i}=`).join("&");
     const { ms } = timed(() => redactUrlSecrets(url));
