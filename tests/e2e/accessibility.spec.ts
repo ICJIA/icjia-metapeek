@@ -112,6 +112,22 @@ test.describe('Accessibility Audit - WCAG 2.1 AA Compliance', () => {
     expect(results.violations).toEqual([])
   })
 
+  test('"Why do I need this?" page - no accessibility violations (dark and light)', async ({ page }) => {
+    for (const scheme of ['dark', 'light'] as const) {
+      await page.emulateMedia({ colorScheme: scheme })
+      await page.addInitScript((pref) => localStorage.setItem('nuxt-color-mode', pref), scheme)
+      await page.goto('/why')
+      await page.waitForLoadState('networkidle')
+
+      const results = await new AxeBuilder({ page })
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+        .analyze()
+
+      results.violations.forEach(v => console.log(`    - [${scheme}] ${v.id}: ${v.help} (${v.impact})`))
+      expect(results.violations).toEqual([])
+    }
+  })
+
   test('Code editor mode - form inputs are accessible', async ({ page }) => {
     test.info().annotations.push({ type: 'description', description: 'Tests the code generator edit mode for form accessibility' })
     
@@ -219,21 +235,5 @@ test.describe('Keyboard Navigation - WCAG 2.1.1 Keyboard Accessible', () => {
     }
     
     console.log('  ✓ All tested elements are keyboard accessible')
-  })
-
-  test('"Why do I need this?" page - no accessibility violations (dark and light)', async ({ page }) => {
-    for (const scheme of ['dark', 'light'] as const) {
-      await page.emulateMedia({ colorScheme: scheme })
-      await page.addInitScript((pref) => localStorage.setItem('nuxt-color-mode', pref), scheme)
-      await page.goto('/why')
-      await page.waitForLoadState('networkidle')
-
-      const results = await new AxeBuilder({ page })
-        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
-        .analyze()
-
-      results.violations.forEach(v => console.log(`    - [${scheme}] ${v.id}: ${v.help} (${v.impact})`))
-      expect(results.violations).toEqual([])
-    }
   })
 })
