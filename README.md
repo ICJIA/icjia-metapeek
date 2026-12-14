@@ -108,7 +108,7 @@ Social sharing is often the **first impression** people have of your content. A 
 - **Brand damage** — A missing image or wrong title reflects poorly on your organization
 - **Wasted promotion** — Paid social campaigns underperform when previews look broken
 
-Studies show that posts with proper Open Graph images get **2-3x more engagement** than those without. MetaPeek helps you capture that opportunity by making it easy to find and fix issues before you hit "share."
+MetaPeek makes it easy to find and fix these issues before you hit "share." For the numbers behind this, each one cited to its source, see [Why do I need this?](https://metapeek.icjia.app/why).
 
 ---
 
