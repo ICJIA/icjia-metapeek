@@ -51,6 +51,12 @@ A full axe-core (WCAG 2.1 AA) accessibility audit was performed on 2026-03-26 us
 
 ---
 
+## [0.23.2] - 2026-12-15
+
+### Added
+
+- **Plausible analytics.** Pageviews are tracked with ICJIA's self-hosted Plausible (v1) at `plausible.icjia.cloud`, site `metapeek.icjia.app`. Cookieless; no personal data is collected. The script is added in `nuxt.config.ts` (`app.head.script`), and the CSP in `netlify.toml` now allows `https://plausible.icjia.cloud` in `script-src` (to load `/js/script.js`) and `connect-src` (to send events to `/api/event`).
+
 ## [0.23.1] - 2026-12-14
 
 ### Changed

@@ -55,6 +55,9 @@
 # - `base-uri`, `form-action`, `object-src`, `upgrade-insecure-requests`
 #   added 2026-05-26 to defend against base-tag injection, off-origin
 #   form posting, legacy plugin loading, and mixed-content downgrades.
+# - `https://plausible.icjia.cloud` on script-src/connect-src (2026-12-15):
+#   ICJIA's self-hosted Plausible (v1). script-src loads /js/script.js;
+#   connect-src lets it POST pageviews to /api/event. No cookies, no PII.
 #
 # Cross-Origin-*: added 2026-05-26 to opt into cross-origin isolation.
 # `same-site` (not `same-origin`) for CORP so the apex domain can still
@@ -73,7 +76,7 @@
     Cross-Origin-Opener-Policy = "same-origin"
     Cross-Origin-Resource-Policy = "same-site"
     Permissions-Policy = "accelerometer=(), autoplay=(), bluetooth=(), camera=(), display-capture=(), encrypted-media=(), fullscreen=(self), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), midi=(), payment=(), picture-in-picture=(), publickey-credentials-get=(), screen-wake-lock=(), serial=(), sync-xhr=(), usb=(), web-share=(), xr-spatial-tracking=()"
-    Content-Security-Policy = "default-src 'self'; base-uri 'self'; form-action 'self'; object-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src * data:; connect-src 'self'; font-src 'self' data:; frame-ancestors 'none'; upgrade-insecure-requests"
+    Content-Security-Policy = "default-src 'self'; base-uri 'self'; form-action 'self'; object-src 'none'; script-src 'self' 'unsafe-inline' https://plausible.icjia.cloud; style-src 'self' 'unsafe-inline'; img-src * data:; connect-src 'self' https://plausible.icjia.cloud; font-src 'self' data:; frame-ancestors 'none'; upgrade-insecure-requests"
 
 [[headers]]
   for = "/_nuxt/*"

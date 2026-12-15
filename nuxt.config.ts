@@ -104,6 +104,13 @@ export default defineNuxtConfig({
         { property: "article:modified_time", content: "2026-05-26T00:00:00Z" },
       ],
       script: [
+        // Self-hosted Plausible (v1). Origin is allowed in the CSP
+        // script-src and connect-src in netlify.toml.
+        {
+          src: "https://plausible.icjia.cloud/js/script.js",
+          defer: true,
+          "data-domain": "metapeek.icjia.app",
+        },
         {
           type: "application/ld+json",
           innerHTML: JSON.stringify({
