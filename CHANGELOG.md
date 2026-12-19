@@ -51,6 +51,12 @@ A full axe-core (WCAG 2.1 AA) accessibility audit was performed on 2026-03-26 us
 
 ---
 
+## [0.23.4] - 2026-12-19
+
+### Changed
+
+- **The "page not in the sitemap" warning is harder to misread.** The XML sitemap row used to say "Sitemap found (…) with 2476 URLs, but this page is not in it", and with its orange icon it read as "no sitemap". It now leads with the actual finding: "This page is not listed in the sitemap. The sitemap itself was found (…), with 2476 URLs." Prompted by a report on icjia.illinois.gov, whose sitemap omits the homepage.
+
 ## [0.23.3] - 2026-12-19
 
 ### Fixed

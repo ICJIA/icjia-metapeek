@@ -642,7 +642,7 @@ function checkSitemap(opts: SeoInsightsOptions): SeoInsightCheck | null {
       id: "sitemap",
       label,
       status: "warn",
-      message: `Sitemap found ${where} with ${entries}, but this page is not in it.`,
+      message: `This page is not listed in the sitemap. The sitemap itself was found ${where}, with ${entries}.`,
       detail: sitemap.url,
       suggestion:
         "Pages missing from the sitemap are discovered only through links. Add this URL — exactly as it is served — if it should be indexed.",

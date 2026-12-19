@@ -403,6 +403,10 @@ describe("SEO insight checks", () => {
     expect(run({ ...base, status: "found", kind: "urlset", entryCount: 12, containsPage: true }))
       .toMatchObject({ status: "pass", message: expect.stringContaining("12 URLs, including this page") });
     expect(run({ ...base, status: "found", kind: "urlset", entryCount: 1, containsPage: false }).status).toBe("warn");
+    // The warning is about the page, not the sitemap: it must lead with that,
+    // and say outright that the sitemap was found (misread on icjia.illinois.gov).
+    expect(run({ ...base, status: "found", kind: "urlset", entryCount: 2476, containsPage: false }).message)
+      .toMatch(/^This page is not listed in the sitemap\. The sitemap itself was found .* 2476 URLs\.$/);
     expect(run({ ...base, status: "found", kind: "index", entryCount: 3, containsPage: null }).status).toBe("pass");
     expect(run({ ...base, declaredInRobots: false, status: "found", kind: "urlset", entryCount: 2, containsPage: true }).suggestion)
       .toMatch(/Sitemap:/);
