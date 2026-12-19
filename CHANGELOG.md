@@ -51,6 +51,12 @@ A full axe-core (WCAG 2.1 AA) accessibility audit was performed on 2026-03-26 us
 
 ---
 
+## [0.23.5] - 2026-12-19
+
+### Fixed
+
+- **A shared link (`/?url=…`) fills the URL field again.** On the deployed site the field stayed empty. The home page is prerendered, and Nuxt hydrates a prerendered page on the route it was rendered at (`/`, no query string), restoring the real route only after the page has mounted; the parameter was read once, in `onMounted`, before it existed. It is now watched until it arrives. As before, the link only fills the field: the visitor still presses Fetch. The dev server does not prerender, which is why this was never seen locally. Test: `tests/e2e/url-param.spec.ts` (fails against a production build without the fix).
+
 ## [0.23.4] - 2026-12-19
 
 ### Changed

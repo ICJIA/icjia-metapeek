@@ -482,13 +482,23 @@ const handleFetchSpa = async () => {
 };
 
 // Support shareable URLs via query parameter
+// Watched, not read once in onMounted: "/" is prerendered, and Nuxt hydrates a
+// prerendered page on the route it was rendered at ("/", no query), restoring
+// the real route only after the page has mounted. Read once in onMounted, the
+// parameter was always missing on the deployed site and a shared link never
+// filled the field.
 onMounted(() => {
-  const urlParam = route.query.url;
-  if (urlParam && typeof urlParam === "string") {
-    inputMode.value = "url";
-    inputUrl.value = urlParam;
-    // DO NOT auto-fetch - user must click button
-  }
+  const stop = watch(
+    () => route.query.url,
+    (urlParam) => {
+      if (!urlParam || typeof urlParam !== "string") return;
+      inputMode.value = "url";
+      inputUrl.value = urlParam;
+      // DO NOT auto-fetch - user must click button
+      nextTick(() => stop()); // once: later typing is the visitor's own
+    },
+    { immediate: true },
+  );
 });
 
 /**
