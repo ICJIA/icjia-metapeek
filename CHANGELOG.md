@@ -51,6 +51,12 @@ A full axe-core (WCAG 2.1 AA) accessibility audit was performed on 2026-03-26 us
 
 ---
 
+## [0.23.3] - 2026-12-19
+
+### Fixed
+
+- **Plausible is no longer missed when there is no `plausible.io` script tag.** Analytics & Tracking reported "No analytics or tracking scripts detected" for sites that do run Plausible, because the check looked only for `plausible.io` in a script or link URL. It now also recognises: the `@nuxtjs/plausible` module, which bundles the tracker into the site's own JavaScript and leaves only its runtime config in the page (reported when that config says `enabled: true`, not when it is switched off); a self-hosted or proxied Plausible script (`<script data-domain="…" src="…/js/script.js">` on any host, extension variants included); and the inline `window.plausible` queue stub. Found on metaincognita.com. Tests: `tests/unit/analyticsDetection.test.ts`.
+
 ## [0.23.2] - 2026-12-15
 
 ### Added

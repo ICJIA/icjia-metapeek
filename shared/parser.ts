@@ -426,8 +426,33 @@ export function parseMetaTags(html: string): MetaTags {
     addAnalytics("Segment", "Script: cdn.segment.com");
 
   // Plausible
+  // A site can ship Plausible without a plausible.io script tag: @nuxtjs/plausible
+  // (and the plausible-tracker package) bundle the tracker into the site's own
+  // JavaScript, leaving only the module's runtime config in the page.
+  const plausibleModule = allInline.match(
+    /["']?plausible["']?\s*:\s*\{[^{}]{0,400}?["']?enabled["']?\s*:\s*(true|false|!0|!1)/,
+  );
+  // Self-hosted Plausible serves the same script from the site's own host:
+  // <script data-domain="…" src="https://stats.example.org/js/script.js">.
+  const selfHostedPlausible = $("script[data-domain][src]")
+    .toArray()
+    .map((el) => $(el).attr("src") ?? "")
+    .find((src) => /\/js\/(script|plausible)(\.[a-z-]+)*\.js(\?|$)/.test(src));
   if (allSources.includes("plausible.io"))
     addAnalytics("Plausible Analytics", "Script: plausible.io");
+  else if (selfHostedPlausible)
+    addAnalytics(
+      "Plausible Analytics",
+      `Script: ${selfHostedPlausible.slice(0, 200)} (self-hosted or proxied Plausible)`,
+    );
+  else if (plausibleModule) {
+    if (plausibleModule[1] === "true" || plausibleModule[1] === "!0")
+      addAnalytics(
+        "Plausible Analytics",
+        "Nuxt runtime config: plausible module enabled (tracker bundled into the site's own JavaScript)",
+      );
+  } else if (allInline.includes("window.plausible") || allInline.includes("plausible.io/js/"))
+    addAnalytics("Plausible Analytics", "Inline script: window.plausible / plausible.io");
 
   // Fathom
   if (allSources.includes("cdn.usefathom.com") || allSources.includes("usefathom.com"))
