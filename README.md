@@ -7,7 +7,7 @@
 **Live app:** [https://metapeek.icjia.app](https://metapeek.icjia.app)
 
 [![Netlify Status](https://api.netlify.com/api/v1/badges/e2999615-35c5-44fa-8486-fc7c555c9916/deploy-status)](https://app.netlify.com/projects/clinquant-lily-1beabe/deploys)
-[![Tests](https://img.shields.io/badge/tests-520%20passing-brightgreen)](https://github.com/ICJIA/icjia-metapeek)
+[![Tests](https://img.shields.io/badge/tests-521%20passing-brightgreen)](https://github.com/ICJIA/icjia-metapeek)
 [![Nuxt](https://img.shields.io/badge/Nuxt-4.7.1-00DC82?style=flat&logo=nuxt.js)](https://nuxt.com/)
 [![Nuxt UI](https://img.shields.io/badge/Nuxt%20UI-4.13.2-00DC82?style=flat&logo=nuxt.js)](https://ui.nuxt.com/)
 [![Vue](https://img.shields.io/badge/Vue-3.5.47-4FC08D?style=flat&logo=vue.js)](https://vuejs.org/)
@@ -793,7 +793,7 @@ icjia-metapeek/
 │   ├── security-testing-guide.md
 │   ├── logging-and-monitoring.md
 │   └── initial-package-json.md
-├── tests/                   # Test suites (520 passing)
+├── tests/                   # Test suites (521 passing)
 │   ├── unit/                # Vitest unit tests
 │   │   ├── useMetaParser.test.ts
 │   │   ├── useDiagnostics.test.ts
@@ -979,7 +979,7 @@ pnpm audit             # Production CVE audit (high+critical only)
 
  Running `pnpm test:all` produces verbose output showing each test:
 
-**Unit, Security, Integration & CLI Tests (520 tests)** — Vitest with verbose reporter
+**Unit, Security, Integration & CLI Tests (521 tests)** — Vitest with verbose reporter
 
 ```
 ✓ tagDefaults > generateDefaultTags > title generation > uses og:title when available
@@ -1076,14 +1076,14 @@ All five phases are complete. For ongoing development:
 
 ### Testing Requirements
 
-- **Unit, security, integration & CLI tests:** 520 tests covering the isomorphic core (`shared/`), composables, utilities, report builders, the server proxy, rate limiting, and the CLI (including its parity with the web app)
+- **Unit, security, integration & CLI tests:** 521 tests covering the isomorphic core (`shared/`), composables, utilities, report builders, the server proxy, rate limiting, and the CLI (including its parity with the web app)
 - **E2E:** 19 Playwright tests — 6 accessibility (axe-core, zero WCAG 2.1 AA violations, plus keyboard navigation), 2 reset behavior, 3 SEO insights, 6 og:image probe, 2 shared-link (`?url=`)
 - **Lighthouse:** Accessibility score must be 100; Performance score must be ≥ 98 on mobile
 - **Manual testing:** Keyboard-only navigation must work
 - **Screen reader:** Test with NVDA or VoiceOver
 - **Linting:** Zero ESLint errors or warnings
 
-Run `pnpm test:all` to execute the complete test suite (520 unit/security/integration/CLI + 19 e2e = 539 tests).
+Run `pnpm test:all` to execute the complete test suite (521 unit/security/integration/CLI + 19 e2e = 540 tests).
 
 ### Accessibility Standards
 

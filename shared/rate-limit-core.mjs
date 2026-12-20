@@ -299,7 +299,13 @@ export async function checkRateLimit({ ip, targetUrl: rawTargetUrl, config, scop
       const logPayload = logMeta
         ? {
             scope,
-            path: cleanText(logMeta.path, 200),
+            // The route only. On a GET route the query string IS the target
+            // URL, unredacted; target_url below records it with credentials
+            // and tokens removed.
+            path: cleanText(
+              typeof logMeta.path === "string" ? logMeta.path.split(/[?#]/)[0] : undefined,
+              200,
+            ),
             target_url:
               typeof targetUrl === "string"
                 ? cleanText(redactUrlSecrets(targetUrl), 2048)

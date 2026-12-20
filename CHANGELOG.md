@@ -51,6 +51,12 @@ A full axe-core (WCAG 2.1 AA) accessibility audit was performed on 2026-03-26 us
 
 ---
 
+## [0.26.1] - 2026-12-20
+
+### Security
+
+- **The request log no longer stores query strings.** Each rate-limited request writes a `request_log` row with the request path, and on the GET routes (`/api/analyze`, `/api/ai-check`, and the new `/api/image-probe`) the path carried the whole query string: the target URL as sent, with any credentials or signed-URL tokens in it, up to 200 characters. That sidestepped the redaction applied to the `target_url` column of the same row. Only the route is stored now. This predates 0.26.0 for the two older routes; it was found by the automated review of the 0.26.0 commit. Rows already written keep their old paths until the 90-day purge removes them. Test: `tests/unit/rateLimitCore.test.ts`.
+
 ## [0.26.0] - 2026-12-20
 
 ### Changed

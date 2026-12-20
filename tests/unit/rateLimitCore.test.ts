@@ -364,6 +364,30 @@ describe("checkRateLimit (orchestrator)", () => {
       status: 200,
     });
 
+  it("logs the route without its query string — the unredacted target URL is in there", async () => {
+    const fetchImpl = vi.fn().mockResolvedValue(okResponse());
+    const target = "https://user:pw@example.com/card.png?token=SECRET123&sig=ALSOSECRET";
+    for (const route of ["/api/image-probe", "/api/analyze", "/api/ai-check"]) {
+      await checkRateLimit({
+        ip: "203.0.113.7",
+        targetUrl: target,
+        config: LIMITS,
+        scope: "api",
+        env,
+        fetchImpl,
+        memoryStore: createMemoryStore(),
+        logMeta: {
+          path: `${route}?url=${encodeURIComponent(target)}&image=${encodeURIComponent(target)}`,
+          userAgent: "ua",
+        },
+      });
+      const raw = fetchImpl.mock.calls.at(-1)![1].body as string;
+      expect(JSON.parse(raw).p_log.path).toBe(route);
+      expect(raw).not.toContain("SECRET");
+      expect(raw).not.toContain("pw");
+    }
+  });
+
   it("never sends characters Postgres rejects, or target-site credentials, in the log row", async () => {
     const fetchImpl = vi.fn().mockResolvedValue(okResponse());
     await checkRateLimit({
