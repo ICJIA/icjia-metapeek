@@ -1,6 +1,6 @@
 {
   "name": "icjia-metapeek",
-  "version": "0.23.5",
+  "version": "0.24.0",
   "private": true,
   "packageManager": "pnpm@10.33.0",
   "type": "module",
@@ -21,7 +21,7 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:accessibility": "playwright test --reporter=list",
-    "typecheck": "nuxt typecheck && tsc --noEmit --project tsconfig.tools.json",
+    "typecheck": "nuxt typecheck && tsc --noEmit --project tsconfig.tools.json && tsc --noEmit --project packages/cli/tsconfig.json",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "clean": "nuxt cleanup",

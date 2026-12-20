@@ -1,4 +1,10 @@
 <script setup lang="ts">
+import {
+  IMAGE_PLATFORMS,
+  platformImageStatus,
+  overallImageStatus,
+} from "#shared/image-analysis";
+
 interface Props {
   imageUrl?: string;
 }
@@ -33,79 +39,22 @@ const imageInfo = ref<ImageInfo>({
   error: null,
 });
 
-// Platform requirements with min dimensions
-const platforms = [
-  {
-    name: "Facebook",
-    icon: "f",
-    iconBg: "bg-blue-600",
-    minWidth: 200,
-    minHeight: 200,
-    recWidth: 1200,
-    recHeight: 630,
-    description: "Feed & link shares",
-  },
-  {
-    name: "LinkedIn",
-    icon: "in",
-    iconBg: "bg-blue-700",
-    minWidth: 200,
-    minHeight: 200,
-    recWidth: 1200,
-    recHeight: 627,
-    description: "Post shares",
-  },
-  {
-    name: "X (Twitter)",
-    icon: "𝕏",
-    iconBg: "bg-black dark:bg-white dark:text-black",
-    minWidth: 300,
-    minHeight: 157,
-    recWidth: 1200,
-    recHeight: 628,
-    description: "Summary large image",
-  },
-  {
-    name: "WhatsApp",
-    icon: "W",
-    iconBg: "bg-[#25D366]",
-    minWidth: 300,
-    minHeight: 200,
-    recWidth: 1200,
-    recHeight: 630,
-    description: "Link previews",
-  },
-  {
-    name: "Slack",
-    icon: "#",
-    iconBg: "bg-[#4A154B]",
-    minWidth: 200,
-    minHeight: 200,
-    recWidth: 800,
-    recHeight: 418,
-    description: "Link unfurls",
-  },
-  {
-    name: "iMessage",
-    icon: "i",
-    iconBg: "bg-[#007AFF]",
-    minWidth: 300,
-    minHeight: 200,
-    recWidth: 1200,
-    recHeight: 630,
-    description: "Link previews",
-  },
-  {
-    name: "Google",
-    icon: "G",
-    iconBg: "bg-red-500",
-    minWidth: 200,
-    minHeight: 200,
-    recWidth: 1200,
-    recHeight: 630,
-    description: "Discover & News",
-  },
-];
+// Platform requirements: the sizes come from shared/image-analysis (one
+// table for this panel and the CLI); only the badge styling lives here.
+const PLATFORM_BADGES: Record<string, { icon: string; iconBg: string }> = {
+  Facebook: { icon: "f", iconBg: "bg-blue-600" },
+  LinkedIn: { icon: "in", iconBg: "bg-blue-700" },
+  "X (Twitter)": { icon: "𝕏", iconBg: "bg-black dark:bg-white dark:text-black" },
+  WhatsApp: { icon: "W", iconBg: "bg-[#25D366]" },
+  Slack: { icon: "#", iconBg: "bg-[#4A154B]" },
+  iMessage: { icon: "i", iconBg: "bg-[#007AFF]" },
+  Google: { icon: "G", iconBg: "bg-red-500" },
+};
+const platforms = IMAGE_PLATFORMS.map((p) => ({
+  ...p,
+  icon: PLATFORM_BADGES[p.name]?.icon ?? p.name.charAt(0),
+  iconBg: PLATFORM_BADGES[p.name]?.iconBg ?? "bg-gray-500",
+}));
 
 // Helper to load image with optional CORS fallback
 const loadImage = (
@@ -191,26 +140,13 @@ const formattedSize = computed(() => {
 });
 
 // Check platform compatibility
-const getPlatformStatus = (platform: (typeof platforms)[0]) => {
-  if (!imageInfo.value.width) return "unknown";
-
-  const { width, height } = imageInfo.value;
-  const meetsMin = width >= platform.minWidth && height >= platform.minHeight;
-  const meetsRec = width >= platform.recWidth && height >= platform.recHeight;
-
-  if (meetsRec) return "optimal";
-  if (meetsMin) return "acceptable";
-  return "fail";
-};
+const getPlatformStatus = (platform: (typeof platforms)[0]) =>
+  platformImageStatus(imageInfo.value.width, imageInfo.value.height, platform);
 
 // Overall status
-const overallStatus = computed(() => {
-  if (!imageInfo.value.width) return null;
-  const statuses = platforms.map((p) => getPlatformStatus(p));
-  if (statuses.every((s) => s === "optimal")) return "optimal";
-  if (statuses.every((s) => s !== "fail")) return "acceptable";
-  return "issues";
-});
+const overallStatus = computed(() =>
+  overallImageStatus(imageInfo.value.width, imageInfo.value.height),
+);
 
 // Crop preview specs: aspect ratio for each platform
 const cropSpecs = [

@@ -1,0 +1,22 @@
+{
+  "//": "Typechecks the CLI together with the web-app modules it imports (shared/, server/utils/, app/utils/). Run by `pnpm typecheck`.",
+  "compilerOptions": {
+    "target": "ES2023",
+    "lib": ["ES2023", "DOM"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "allowJs": true,
+    "checkJs": false,
+    "erasableSyntaxOnly": true,
+    "allowImportingTsExtensions": true,
+    "types": ["node"],
+    "paths": {
+      "#shared/*": ["../../shared/*"]
+    }
+  },
+  "include": ["src/**/*.ts"]
+}

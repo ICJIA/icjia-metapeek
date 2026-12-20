@@ -112,7 +112,7 @@ async function discardBody(body: DiscardableBody): Promise<void> {
  * This ensures the HTTP request connects to the same IP that was validated,
  * preventing TOCTOU/DNS rebinding attacks.
  */
-function createPinnedDispatcher(addresses: ResolvedAddresses): Agent {
+export function createPinnedDispatcher(addresses: ResolvedAddresses): Agent {
   return new Agent({
     connect: {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any

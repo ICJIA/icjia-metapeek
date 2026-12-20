@@ -51,6 +51,38 @@ A full axe-core (WCAG 2.1 AA) accessibility audit was performed on 2026-03-26 us
 
 ---
 
+## [0.24.0] - 2026-12-20
+
+### Changed
+
+- **The CLI now runs the web app's analysis instead of a copy of it** (CLI 3.0.0 — see [packages/cli/CHANGELOG.md](packages/cli/CHANGELOG.md)). Until now `packages/cli/metapeek` carried its own Python reimplementation of the parser, the scoring and the AI checks. It had none of the indexability or SEO checks, and it disagreed with the web app on real pages: `og:*` tags written with `name=` passed in the CLI and failed in the app (92/A against 55/F on the same file), and JSON-LD in an `@graph` wrapper or in the `<body>` was missed. The CLI is now TypeScript that imports `shared/`, `server/utils/` and `app/utils/exporters.ts` directly, so the two cannot drift. It gains everything it lacked: indexability, SEO insights, the sitemap check, JavaScript rendering (`--render`), per-platform image sizes, and the Markdown, HTML and AI-assistant exports. It needs Node.js 22.18+ and `pnpm install`; Python and `jq` are no longer used. Its JSON output changed shape to match `/api/analyze`.
+
+To make that possible without a second copy of anything, three pieces moved to where both can use them. **The web app's behaviour is unchanged**:
+
+- `shared/image-analysis.ts` — the per-platform og:image size table and verdict, previously inside `ImageAnalysis.vue`. The component now imports it.
+- `server/utils/site-files.ts` — the robots.txt, llms.txt and sitemap lookup, previously inline in `/api/ai-check`. The endpoint now calls it.
+- `shared/image-size.ts` (new) — reads PNG, JPEG, GIF and WebP dimensions from a file's first bytes, for the CLI, which has no browser to load an image in.
+- `createPinnedDispatcher` in `server/utils/fetcher.ts` is exported.
+
+### Security
+
+- **CLI: the DNS-rebinding window is closed.** The Python analyzer validated a hostname and then let `urllib` resolve it again to connect. The CLI now uses the server's fetcher: one resolution, checked, and the connection pinned to that address on every hop.
+- **CLI: web ports only, IPv6 literals refused, redirects of robots.txt / llms.txt / sitemap confined to the same site** — the server's rules, because it is the server's code.
+- **CLI: sitemaps are no longer parsed as XML** (`ElementTree` expands entities); they are scanned as text.
+- **CLI: terminal output also strips C1 control characters and Unicode direction overrides.**
+- **CLI: the background update check (`git ls-remote` against GitHub) is removed**, and `--tests` no longer executes a shell script.
+- **`--render` runs the hosted renderer locally, behind the same egress proxy.** Its error reporting is disabled first, so a local run cannot write to the production log. It is off by default, and the CLI README says plainly what a local run lacks: the hosted service's throwaway container.
+
+### Known difference
+
+- **A broken og:image is judged more strictly by the CLI and `/api/analyze` than by the web page.** The page only knows that the image failed to load in the visitor's browser, which may be hotlink protection, so it warns. The CLI and the API ask the image's server and can fail it (grade F). Closing this would mean the web page calling the server-side probe as well.
+
+### Tests
+
+- `tests/cli/parity.test.ts` (replaces `tests/integration/cli-parity.test.ts`): the real CLI on six fixtures, its JSON compared field for field with the shared modules' output; the exports compared with the web app's; refusal of private addresses and non-http schemes.
+- `tests/cli/units.test.ts`: argument parsing, terminal sanitizing against a hostile page, sitemap listing, image-size reading, the image verdict.
+- 510 unit, security, integration and CLI tests and 13 Playwright end-to-end tests pass; lint, typecheck (now including the CLI) and the production build are clean.
+
 ## [0.23.5] - 2026-12-19
 
 ### Fixed

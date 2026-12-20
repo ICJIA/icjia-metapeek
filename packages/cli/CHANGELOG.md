@@ -8,6 +8,83 @@ and the CLI follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [3.0.0] - 2026-12-20
+
+The CLI now runs the web app's own analysis code instead of a separate
+Python reimplementation of it. Results match the web app, and stay matched.
+
+### Changed (breaking)
+
+- **Rebuilt on the web app's modules.** The embedded Python analyzer is
+  gone. The CLI loads `shared/` (parser, diagnostics, score, AI readiness,
+  SEO insights, indexability), `server/utils/` (the fetcher and its SSRF
+  rules) and the web app's exporters directly from the repository.
+- **Requirements:** Node.js 22.18+ and the repository's dependencies
+  (`pnpm install`). Python and `jq` are no longer used.
+- **JSON shape** now follows `/api/analyze`: camelCase tag names
+  (`meta.og.siteName`, not `site_name`), `diagnostics.*.status` is
+  `green` / `yellow` / `red`, score categories carry `name`, `weight` and
+  `maxScore`, and image data moved from `meta.og.image_dimensions` to a
+  top-level `image` object. `diagnostics.*.suggestion` is absent rather than
+  `null` when there is nothing to suggest.
+- **Verdicts changed where 2.x was wrong.** Pages with `og:*` written as
+  `name=` or `twitter:card` as `property=` no longer pass (2.x accepted
+  either attribute; the web app and the platforms do not). JSON-LD inside an
+  `@graph` wrapper is read for author and dates. The first of two duplicate
+  tags is used, not the last. An invalid `lang` attribute is a warning.
+- **An HTTP 4xx/5xx page is analyzed and reported** (2.x stopped with exit
+  2). The report says it describes an error page, and the exit status is 1
+  whatever the grade.
+- **og:image:** an image below the recommended 1200×630 is judged per
+  platform, as in the web app's Image Analysis panel: a warning when it
+  clears every platform's minimum, a failure (grade F) when it does not.
+  A URL that serves something other than an image is a failure.
+- `--format markdown` prints the web app's Markdown export, followed by the
+  indexability and SEO checks. The 2.x table layout is gone.
+- The test suite is `tests/cli/` (vitest); `test/run.sh` is removed.
+  `--tests` runs the new suite.
+
+### Added
+
+- **Indexability verdict** — HTTP status, robots meta, `X-Robots-Tag`,
+  robots.txt (Googlebot) and canonical, combined into `indexable` /
+  `at-risk` / `blocked`.
+- **SEO insights** — search-result pixel width, redirect chain,
+  structured-data validity, XML sitemap (found, declared, lists this page),
+  charset, favicon, viewport, og:type, image alt text, duplicate tags,
+  hreflang, resource hints, detected technologies and analytics.
+- **`--render`** — loads the page in headless Chromium and reports the tags
+  after JavaScript runs, with what changed. Runs the hosted renderer's code
+  unchanged, including its validating egress proxy.
+- **`--format llm`** (the web app's "Copy for AI assistant" text) and
+  **`--format html`** (its standalone HTML report).
+- **`--html-file -`** reads standard input.
+- Per-platform og:image size results; the full set of extracted tags
+  (Facebook, article, Pinterest, Apple, Microsoft).
+- A hint when a page appears to build its tags with JavaScript.
+
+### Security
+
+- **DNS rebinding window closed.** 2.x validated a hostname, then let
+  `urllib` resolve it again for the request. Connections are now pinned to
+  the address that was validated, on every hop.
+- **Web ports only** (80, 443, 8080, 8443); IPv6 literals refused.
+- **Sitemaps are no longer parsed as XML.** 2.x used `ElementTree`, which
+  expands entities; the file is now scanned as text.
+- **Terminal output** also strips C1 control characters and Unicode
+  direction overrides, in addition to the C0 set 2.x removed.
+- **No background network activity.** The update check that ran
+  `git ls-remote` against GitHub is removed.
+- **`--tests` no longer executes a shell script.**
+- robots.txt, llms.txt and sitemap redirects must stay on the same site.
+
+### Removed
+
+- The update notice, the `python3`/`jq` dependency check, and the stale
+  help screenshot (`metapeek-help.png`).
+
+---
+
 ## [2.4.0] - 2026-07-17
 
 ### Changed
