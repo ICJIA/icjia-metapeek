@@ -26,6 +26,7 @@ import type { H3Event } from "h3";
 import {
   checkRateLimit,
   createMemoryStore,
+  resolveTier,
 } from "#shared/rate-limit-core.mjs";
 import { safeEqual } from "../utils/auth";
 import { getClientIp, getUserAgent } from "../utils/logger";
@@ -134,6 +135,28 @@ export async function decideRateLimit(
 const memoryStore = createMemoryStore();
 
 /**
+ * The URL whose host decides the tier.
+ *
+ * /api/ai-check contacts two caller-named hosts: the page (`url`) and,
+ * optionally, its og:image (`image`). The request earns the trusted tier
+ * only when every host it names is trusted — otherwise a trusted `url`
+ * would buy trusted-tier volume for probes of any `image` host. So an
+ * `image` that is present and not trusted becomes the target.
+ */
+export function tierTarget(
+  path: string,
+  url: unknown,
+  image: unknown,
+  trustedSuffixes: readonly string[],
+): string | undefined {
+  const target = typeof url === "string" ? url : undefined;
+  if (!path.startsWith("/api/ai-check") || image === undefined) return target;
+  // A repeated parameter arrives as an array: not a URL, so not trusted.
+  const imageUrl = typeof image === "string" ? image : "";
+  return resolveTier(imageUrl, trustedSuffixes) === "trusted" ? target : imageUrl;
+}
+
+/**
  * Extracts the analysis target from the request so the tier can be resolved.
  * GET/HEAD read the `url` query param; POST reads the JSON body (h3 caches
  * the parsed body, so route handlers re-read it safely). Anything
@@ -141,8 +164,13 @@ const memoryStore = createMemoryStore();
  */
 async function extractTargetUrl(event: H3Event): Promise<string | undefined> {
   if (event.method === "GET" || event.method === "HEAD") {
-    const url = getQuery(event).url;
-    return typeof url === "string" ? url : undefined;
+    const query = getQuery(event);
+    return tierTarget(
+      event.path,
+      query.url,
+      query.image,
+      metapeekConfig.rateLimit.trustedSuffixes,
+    );
   }
   try {
     const body = await readBody(event);

@@ -468,8 +468,10 @@ describe("probeImageUrl", () => {
       ok: false,
       reason: "URL resolves to a private or reserved address.",
     });
+    // The reason travels with the verdict so the caller can log the refusal.
     expect(await probeImageUrl("https://intranet.example/card.png")).toEqual({
       reachable: false,
+      blockedReason: "URL resolves to a private or reserved address.",
     });
     expect(requestMock).not.toHaveBeenCalled();
   });

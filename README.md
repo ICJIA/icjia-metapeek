@@ -7,7 +7,7 @@
 **Live app:** [https://metapeek.icjia.app](https://metapeek.icjia.app)
 
 [![Netlify Status](https://api.netlify.com/api/v1/badges/e2999615-35c5-44fa-8486-fc7c555c9916/deploy-status)](https://app.netlify.com/projects/clinquant-lily-1beabe/deploys)
-[![Tests](https://img.shields.io/badge/tests-514%20passing-brightgreen)](https://github.com/ICJIA/icjia-metapeek)
+[![Tests](https://img.shields.io/badge/tests-520%20passing-brightgreen)](https://github.com/ICJIA/icjia-metapeek)
 [![Nuxt](https://img.shields.io/badge/Nuxt-4.7.1-00DC82?style=flat&logo=nuxt.js)](https://nuxt.com/)
 [![Nuxt UI](https://img.shields.io/badge/Nuxt%20UI-4.13.2-00DC82?style=flat&logo=nuxt.js)](https://ui.nuxt.com/)
 [![Vue](https://img.shields.io/badge/Vue-3.5.47-4FC08D?style=flat&logo=vue.js)](https://vuejs.org/)
@@ -120,7 +120,7 @@ Enter a URL, or paste HTML:
 
 ![The MetaPeek web app, ready to analyze audit.icjia.app](public/screenshot-web.png)
 
-A full analysis — image check, platform previews, diagnostics, score and exports:
+A full analysis of the same page (audit.icjia.app) — image check, platform previews, diagnostics, score, AI readiness, SEO insights and exports. Regenerate it with `node scripts/take-screenshot.js` while `pnpm dev` is running:
 
 ![A complete MetaPeek analysis in the web app](public/screenshot.jpg)
 
@@ -792,7 +792,7 @@ icjia-metapeek/
 │   ├── security-testing-guide.md
 │   ├── logging-and-monitoring.md
 │   └── initial-package-json.md
-├── tests/                   # Test suites (514 passing)
+├── tests/                   # Test suites (520 passing)
 │   ├── unit/                # Vitest unit tests
 │   │   ├── useMetaParser.test.ts
 │   │   ├── useDiagnostics.test.ts
@@ -848,7 +848,7 @@ icjia-metapeek/
 ├── scripts/
 │   ├── smoke-rate-limit.mjs # Post-deploy check: fails unless a real 429 is seen
 │   ├── start-dev-server.sh  # `pnpm start-dev-server` (netlify dev)
-│   └── take-screenshot.js   # Regenerates the README screenshots
+│   └── take-screenshot.js   # Regenerates public/screenshot.jpg (the full-analysis screenshot)
 ├── logs.sh                  # Read the Supabase request and error logs (see Operations)
 ├── SECURITY-AUDIT.md        # Reverse-chronological log of every security scan
 ├── CHANGELOG.md             # Version history and audit summaries
@@ -978,7 +978,7 @@ pnpm audit             # Production CVE audit (high+critical only)
 
  Running `pnpm test:all` produces verbose output showing each test:
 
-**Unit, Security, Integration & CLI Tests (514 tests)** — Vitest with verbose reporter
+**Unit, Security, Integration & CLI Tests (520 tests)** — Vitest with verbose reporter
 
 ```
 ✓ tagDefaults > generateDefaultTags > title generation > uses og:title when available
@@ -1075,14 +1075,14 @@ All five phases are complete. For ongoing development:
 
 ### Testing Requirements
 
-- **Unit, security, integration & CLI tests:** 514 tests covering the isomorphic core (`shared/`), composables, utilities, report builders, the server proxy, rate limiting, and the CLI (including its parity with the web app)
+- **Unit, security, integration & CLI tests:** 520 tests covering the isomorphic core (`shared/`), composables, utilities, report builders, the server proxy, rate limiting, and the CLI (including its parity with the web app)
 - **E2E:** 17 Playwright tests — 6 accessibility (axe-core, zero WCAG 2.1 AA violations, plus keyboard navigation), 2 reset behavior, 3 SEO insights, 4 og:image probe, 2 shared-link (`?url=`)
 - **Lighthouse:** Accessibility score must be 100; Performance score must be ≥ 98 on mobile
 - **Manual testing:** Keyboard-only navigation must work
 - **Screen reader:** Test with NVDA or VoiceOver
 - **Linting:** Zero ESLint errors or warnings
 
-Run `pnpm test:all` to execute the complete test suite (514 unit/security/integration/CLI + 17 e2e = 531 tests).
+Run `pnpm test:all` to execute the complete test suite (520 unit/security/integration/CLI + 17 e2e = 537 tests).
 
 ### Accessibility Standards
 

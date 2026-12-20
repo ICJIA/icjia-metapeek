@@ -454,6 +454,12 @@ export interface ImageProbeResult {
   reachable?: boolean;
   /** Content-Type header reported by the image URL, when available. */
   contentType?: string;
+  /**
+   * Set when the URL was refused by the SSRF rules (private address,
+   * unresolvable host, …) rather than tried: the reason, for the caller's
+   * security log. Never set for a URL that was actually requested.
+   */
+  blockedReason?: string;
 }
 
 const IMAGE_PROBE_TIMEOUT_MS = 5_000;
@@ -484,7 +490,7 @@ export async function probeImageUrl(imageUrl: string): Promise<ImageProbeResult>
       // the image works for a scraper: unknown, which never penalizes.
       if (validation.code === "port") return {};
       // A private or unresolvable address can never work as og:image.
-      return { reachable: false };
+      return { reachable: false, blockedReason: validation.reason || "Invalid URL" };
     }
 
     const dispatcher = createPinnedDispatcher(validation.resolvedAddresses!);

@@ -51,6 +51,23 @@ A full axe-core (WCAG 2.1 AA) accessibility audit was performed on 2026-03-26 us
 
 ---
 
+## [0.25.1] - 2026-12-20
+
+### Security
+
+Two gaps in the `image` parameter added to `/api/ai-check` in 0.25.0, found by the automated review of that commit.
+
+- **Rate-limit tier.** The limiter chose the tier from `url` alone, so a request naming a trusted page (`*.illinois.gov`, `*.icjia.app`) and any other `image` host got trusted-tier volume for probes of that host. The request now earns the trusted tier only when both hosts are trusted; otherwise it is limited on the image's host, at the default tier. A page on a trusted domain whose og:image lives on an outside CDN is therefore limited at the default tier for this call.
+- **Audit trail.** An `image` URL refused by the SSRF rules (private address, unresolvable host) was reported to the caller as unreachable but left no log entry, unlike a refused `url`. It is now logged as a blocked request, marked "(og:image probe)".
+
+### Changed
+
+- **README: the full-analysis screenshot is current.** It was from February and predated the AI readiness and SEO panels. `scripts/take-screenshot.js` now analyzes audit.icjia.app (the page in the CLI screenshot) and writes `public/screenshot.jpg`, the file the README shows; it used to write a file the README did not use.
+
+### Tests
+
+- `tests/unit/rateLimitMiddleware.test.ts`: six tests for the two-host tier rule. 520 unit tests pass.
+
 ## [0.25.0] - 2026-12-20
 
 ### Changed

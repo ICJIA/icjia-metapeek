@@ -4,7 +4,7 @@
  * can reject a request is exercised here through decideRateLimit.
  */
 import { describe, it, expect, vi } from "vitest";
-import { decideRateLimit } from "../../server/middleware/rate-limit";
+import { decideRateLimit, tierTarget } from "../../server/middleware/rate-limit";
 import { createMemoryStore } from "#shared/rate-limit-core.mjs";
 
 const CONFIG = {
@@ -159,5 +159,55 @@ describe("decideRateLimit", () => {
     );
     expect(bad.action).toBe("pass"); // wrong token is still rate-limited traffic…
     expect(spy).toHaveBeenCalledTimes(1); // …so the store IS consulted
+  });
+});
+
+describe("tierTarget — /api/ai-check names two hosts", () => {
+  const SUFFIXES = CONFIG.trustedSuffixes;
+  const page = "https://audit.icjia.app/";
+
+  it("uses the page URL when there is no image", () => {
+    expect(tierTarget("/api/ai-check?url=x", page, undefined, SUFFIXES)).toBe(page);
+  });
+
+  it("keeps the page URL when the image host is trusted too", () => {
+    expect(
+      tierTarget("/api/ai-check", page, "https://cdn.illinois.gov/og.png", SUFFIXES),
+    ).toBe(page);
+  });
+
+  it("tiers on the image when its host is not trusted", () => {
+    const image = "https://victim.example/og.png";
+    expect(tierTarget("/api/ai-check", page, image, SUFFIXES)).toBe(image);
+  });
+
+  it("does not let a trusted page URL buy trusted volume for an untrusted image", async () => {
+    const image = "https://victim.example/og.png";
+    const memoryStore = createMemoryStore();
+    const run = () =>
+      decideRateLimit(
+        {
+          ...baseInput,
+          path: "/api/ai-check",
+          targetUrl: tierTarget("/api/ai-check", page, image, SUFFIXES),
+        },
+        { config: CONFIG, env: {}, memoryStore },
+      );
+    const actions = [];
+    for (let i = 0; i < CONFIG.tiers.default.perMinute + 1; i++) {
+      actions.push((await run()).action);
+    }
+    // Default tier: the sixth request in a minute is refused (trusted allows 30).
+    expect(actions.at(-1)).toBe("reject");
+    expect(actions.slice(0, -1).every((a) => a === "pass")).toBe(true);
+  });
+
+  it("treats an unparseable or repeated image parameter as untrusted", () => {
+    expect(tierTarget("/api/ai-check", page, "not a url", SUFFIXES)).toBe("not a url");
+    expect(tierTarget("/api/ai-check", page, ["a", "b"], SUFFIXES)).toBe("");
+  });
+
+  it("ignores an image parameter on other routes", () => {
+    expect(tierTarget("/api/analyze", page, "https://victim.example/x", SUFFIXES)).toBe(page);
   });
 });

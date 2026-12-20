@@ -124,6 +124,19 @@ export default defineEventHandler(async (event) => {
       // Never throws; {} means "could not tell", which is reported as null.
       imageUrl ? probeImageUrl(imageUrl) : null,
     ]);
+    // An image URL the SSRF rules refused leaves the same trail as a refused
+    // page URL: this parameter is caller-controlled like the other.
+    if (probe?.blockedReason && imageUrl) {
+      await logBlocked({
+        requestId,
+        url: imageUrl,
+        path: "/api/ai-check",
+        reason: `${probe.blockedReason} (og:image probe)`,
+        statusCode: 200,
+        ip: clientIp,
+        userAgent,
+      });
+    }
     const image =
       probe && probe.reachable !== undefined
         ? { reachable: probe.reachable, contentType: probe.contentType }
