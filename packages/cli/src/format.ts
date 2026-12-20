@@ -62,6 +62,9 @@ export function clean(value: unknown, max = 400): string {
  * but line breaks and tabs are kept. The Markdown, AI-assistant and HTML
  * reports quote the page (and, in Markdown, its raw `<head>`), and their
  * escaping is for Markdown and HTML, not for a terminal.
+ *
+ * Applied to the data before a report is built (see scrub), and once more to
+ * the finished text as a backstop.
  */
 export function cleanReport(text: string): string {
   return text.replace(
@@ -75,6 +78,25 @@ export function cleanReport(text: string): string {
 export function toJson(result: CliResult): string {
   const { sourceHtml: _sourceHtml, ...rest } = result;
   return JSON.stringify(rest, null, 2);
+}
+
+/**
+ * A copy of the result with cleanReport() applied to every string in it.
+ *
+ * The reports are built from this copy, never from the raw result: the
+ * exporters size a code fence from the backtick runs in the text and escape
+ * Markdown character by character, so removing a character afterwards could
+ * join two runs (`` ` `` + control + `` `` ``) and close the fence early.
+ */
+function scrub<T>(value: T): T {
+  if (typeof value === "string") return cleanReport(value) as T;
+  if (Array.isArray(value)) return value.map(scrub) as T;
+  if (value !== null && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value)) out[key] = scrub(entry);
+    return out as T;
+  }
+  return value;
 }
 
 function snapshot(result: CliResult): ExportSnapshot {
@@ -119,12 +141,14 @@ function markdownAppendix(result: CliResult): string {
 }
 
 /** The web app's Markdown export, followed by the indexability and SEO checks. */
-export function toMarkdown(result: CliResult): string {
+export function toMarkdown(raw: CliResult): string {
+  const result = scrub(raw);
   return cleanReport((buildMarkdownReport(snapshot(result)) ?? "") + markdownAppendix(result));
 }
 
 /** The web app's "Copy for AI assistant" texts: issues, then AI readiness. */
-export function toLlm(result: CliResult): string {
+export function toLlm(raw: CliResult): string {
+  const result = scrub(raw);
   const parts = [buildLlmIssuesReport(snapshot(result))];
   const ai = buildAiReadinessReport(result.aiReadiness);
   if (ai) parts.push(ai);
@@ -132,7 +156,8 @@ export function toLlm(result: CliResult): string {
 }
 
 /** The web app's standalone HTML report. */
-export function toHtml(result: CliResult): string {
+export function toHtml(raw: CliResult): string {
+  const result = scrub(raw);
   return cleanReport(buildHtmlReport(snapshot(result)) ?? "");
 }
 

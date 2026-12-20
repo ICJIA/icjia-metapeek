@@ -91,6 +91,25 @@ describe("terminal output is safe to print", () => {
     expect(urls[0]!.startsWith("https://a.test/x%20y")).toBe(true);
   });
 
+  it("a control character cannot be used to close the Markdown code fence early", async () => {
+    // Two backtick runs split by a control character: stripped after the
+    // fence was sized, they would join into a run as long as the fence.
+    const html = `<html lang="en"><head><title>T</title>
+      <!--
+\`\`\u0001\`\u0001\`\u0001\`
+# Injected heading
+-->
+      <meta name="description" content="d"></head></html>`;
+    const report = toMarkdown(await analyzeHtml(html, null, { siteChecks: true }, "0.0.0"));
+    const fences = report.split("\n").filter((line) => /^`{3,}/.test(line));
+    const fence = fences[0]!.match(/^`+/)![0];
+    const longestRun = Math.max(...[...report.matchAll(/`+/g)].map((m) => m[0].length));
+    expect(report).toContain("# Injected heading");
+    expect(fence.length).toBe(longestRun);
+    // Only the opening and closing fence lines reach that length.
+    expect(report.split("\n").filter((line) => line.includes(fence))).toHaveLength(2);
+  });
+
   it("cleanReport keeps line breaks and tabs", () => {
     expect(cleanReport("a\n\tb\u001b[31m\r\nc")).toBe("a\n\tb[31m\nc");
   });

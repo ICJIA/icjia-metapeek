@@ -8,6 +8,20 @@ and the CLI follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [3.0.2] - 2026-12-20
+
+### Security
+
+- **Control characters are removed before a report is built, not after.**
+  3.0.1 stripped them from the finished Markdown. The exporter sizes its
+  code fence from the backtick runs in the page's `<head>`, so two runs
+  separated by a control character became one run as long as the fence once
+  the character was removed, and the text after it left the code block. The
+  data is now cleaned first; the pass over the finished text stays as a
+  backstop. Found by the automated review of the 3.0.1 commit.
+
+---
+
 ## [3.0.1] - 2026-12-20
 
 ### Security

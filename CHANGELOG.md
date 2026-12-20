@@ -51,6 +51,12 @@ A full axe-core (WCAG 2.1 AA) accessibility audit was performed on 2026-03-26 us
 
 ---
 
+## [0.24.2] - 2026-12-20
+
+### Security
+
+- **CLI 3.0.2: control characters are removed before a report is built, not after.** The 3.0.1 fix stripped them from the finished Markdown, which could join two backtick runs into one as long as the code fence around the quoted `<head>` and let the text after it out of the code block. Found by the automated review of the 0.24.1 commit. The web app is not affected. Test: `tests/cli/units.test.ts`.
+
 ## [0.24.1] - 2026-12-20
 
 ### Security
