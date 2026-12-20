@@ -51,6 +51,21 @@ A full axe-core (WCAG 2.1 AA) accessibility audit was performed on 2026-03-26 us
 
 ---
 
+## [0.26.0] - 2026-12-20
+
+### Changed
+
+- **Paste HTML mode checks the og:image with the server too.** 0.25.0 did this for Fetch URL; pasted HTML still knew only whether the image loaded in the browser. It now asks a new endpoint, `GET /api/image-probe?url=<og:image URL>`, so a dead image fails the page (grade F) in both modes, as it does in the CLI's `--html-file` mode. The image is looked up when its URL changes and after a short pause, not on every keystroke.
+- **What paste mode sends.** Until now it made no request to MetaPeek's server at all. It now sends one thing: the og:image URL. The pasted HTML itself still never leaves the browser, and the analysis is still never rate limited. If the lookup is refused (rate limit) or the browser is offline, nothing changes: the browser's own "could not be verified" warning stands.
+
+### Security
+
+- `/api/image-probe` runs the existing probe (`probeImageUrl`): SSRF validation, a pinned connection, a status and a content type returned, never a body. Only absolute http(s) URLs of permitted length are accepted. It is rate limited like every `/api/` route, on the image's host; a refused URL is logged as a blocked request.
+
+### Tests
+
+- `tests/e2e/og-image-probe.spec.ts`: two paste-mode tests (a dead image fails and only the image URL is sent; a refused probe leaves the warning). 520 unit and 19 end-to-end tests pass.
+
 ## [0.25.1] - 2026-12-20
 
 ### Security

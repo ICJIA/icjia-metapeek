@@ -74,7 +74,7 @@ const { generateDiagnostics } = useDiagnostics();
 const { computeScore } = useMetaScore();
 const { fetchUrl } = useFetchProxy();
 const fetchStatus = useFetchStatus();
-const { aiResult, aiLoading, siteFiles, imageProbe, assessFromHtml, assessFromUrl, reset: resetAi } = useAiReadiness();
+const { aiResult, aiLoading, siteFiles, imageProbe, probeImage, assessFromHtml, assessFromUrl, reset: resetAi } = useAiReadiness();
 const { seoInsightsResult, assessFromHtml: assessSeoFromHtml, assessFromUrl: assessSeoFromUrl, setSiteContext: setSeoSiteContext, reset: resetSeo } = useSeoInsights();
 
 // robots.txt and the sitemap arrive from /api/ai-check after the page itself;
@@ -574,6 +574,18 @@ const pageBaseUrl = computed(() => {
 const resolvedOgImage = computed(() =>
   resolveUrl(parsedTags.value?.og.image, pageBaseUrl.value),
 );
+
+// Paste mode has no /api/ai-check call to carry the og:image, so the image is
+// probed on its own: when its URL changes, not on every keystroke, and after
+// a pause so a URL still being typed is not looked up letter by letter.
+const probePastedImage = useDebounceFn(() => {
+  if (inputMode.value === "html") probeImage(resolvedOgImage.value);
+}, 700);
+watch(resolvedOgImage, () => {
+  if (inputMode.value !== "html") return;
+  probeImage(undefined); // the old image's verdict does not apply to the new one
+  probePastedImage();
+});
 
 /** twitter:image as an absolute http(s) URL, falling back to og:image. */
 const resolvedTwitterImage = computed(

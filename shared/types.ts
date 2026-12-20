@@ -256,3 +256,9 @@ export interface AiCheckResponse {
    */
   image?: Pick<ImageAnalysisResult, "reachable" | "contentType"> | null;
 }
+
+/** GET /api/image-probe — the og:image probe on its own (Paste HTML mode). */
+export interface ImageProbeResponse {
+  ok: boolean;
+  image: AiCheckResponse["image"];
+}

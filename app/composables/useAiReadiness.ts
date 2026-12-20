@@ -6,7 +6,12 @@
  */
 
 import { assessAiReadiness } from "#shared/ai-readiness";
-import type { MetaTags, AiReadinessResult, AiCheckResponse } from "#shared/types";
+import type {
+  MetaTags,
+  AiReadinessResult,
+  AiCheckResponse,
+  ImageProbeResponse,
+} from "#shared/types";
 
 export type { AiReadinessResult, AiReadinessCheck } from "#shared/types";
 
@@ -29,18 +34,38 @@ export function useAiReadiness() {
   } | null>(null);
 
   /**
-   * The server's probe of the og:image from the last /api/ai-check: whether
-   * the URL answers, and with what content type. Null until it has answered,
-   * in paste mode, and when nothing definite was learned.
+   * The server's probe of the og:image: whether the URL answers, and with
+   * what content type. It arrives with /api/ai-check in URL mode and from
+   * /api/image-probe in paste mode. Null until it has answered and when
+   * nothing definite was learned.
    */
   const imageProbe = shallowRef<AiCheckResponse["image"]>(null);
+  let probeRunId = 0;
+
+  /**
+   * Paste mode: asks the server about the og:image alone. Only the image URL
+   * is sent; the pasted HTML never leaves the browser. Any failure (offline,
+   * rate limited) leaves the probe null, which never penalizes the page.
+   */
+  const probeImage = async (imageUrl: string | undefined) => {
+    const run = ++probeRunId;
+    imageProbe.value = null;
+    if (!imageUrl) return;
+    try {
+      const response = await $fetch<ImageProbeResponse>("/api/image-probe", {
+        params: { url: imageUrl },
+      });
+      if (run === probeRunId) imageProbe.value = response.image ?? null;
+    } catch {
+      // unknown: the browser's own verdict stands
+    }
+  };
 
   /**
    * Runs AI readiness assessment for paste HTML mode (no server fetch needed).
    */
   const assessFromHtml = (tags: MetaTags) => {
     siteFiles.value = null;
-    imageProbe.value = null;
     aiResult.value = assessAiReadiness(tags, { pasteMode: true });
   };
 
@@ -54,6 +79,7 @@ export function useAiReadiness() {
   const assessFromUrl = async (tags: MetaTags, url: string, imageUrl?: string) => {
     aiLoading.value = true;
     siteFiles.value = null;
+    probeRunId++;
     imageProbe.value = null;
     const run = ++runId;
 
@@ -86,6 +112,7 @@ export function useAiReadiness() {
 
   const reset = () => {
     runId++;
+    probeRunId++;
     siteFiles.value = null;
     imageProbe.value = null;
     aiResult.value = null;
@@ -97,6 +124,7 @@ export function useAiReadiness() {
     aiLoading: readonly(aiLoading),
     siteFiles,
     imageProbe,
+    probeImage,
     assessFromHtml,
     assessFromUrl,
     reset,

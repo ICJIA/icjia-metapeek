@@ -86,3 +86,47 @@ test("with no answer from the probe, the browser's warning stands", async ({ pag
   await expect(page.getByText(/og:image could not be verified/).first()).toBeVisible();
   await expect(page.getByText("Grade: F", { exact: true })).toHaveCount(0);
 });
+
+/**
+ * Paste HTML mode (0.26.0): the HTML stays in the browser; only the og:image
+ * URL is sent, to /api/image-probe.
+ */
+async function paste(page: Page, image: unknown, status = 200) {
+  const probeUrls: string[] = [];
+  const otherApiCalls: string[] = [];
+  await page.route(IMAGE, (route) => route.abort());
+  await page.route("**/api/image-probe*", (route) => {
+    probeUrls.push(route.request().url());
+    return route.fulfill({ status, json: { ok: true, image } });
+  });
+  page.on("request", (request) => {
+    const url = request.url();
+    if (/\/api\/(fetch|ai-check|analyze)/.test(url)) otherApiCalls.push(url);
+  });
+  await page.goto("/");
+  await page.waitForLoadState("networkidle");
+  await page.click('button:has-text("Paste HTML")');
+  await page.locator("textarea").first().fill(HEAD);
+  await expect(page.getByTestId("indexability")).toBeVisible({ timeout: 10000 });
+  await expect.poll(() => probeUrls.length, { timeout: 10000 }).toBeGreaterThan(0);
+  return { probeUrls, otherApiCalls };
+}
+
+test("paste mode: a dead og:image fails the page, and only its URL is sent", async ({ page }) => {
+  const { probeUrls, otherApiCalls } = await paste(page, { reachable: false });
+
+  await expect(page.getByText("og:image URL is not reachable").first()).toBeVisible();
+  await expect(page.getByText("Grade: F", { exact: true })).toBeVisible();
+  expect(probeUrls).toHaveLength(1);
+  const sent = new URL(probeUrls[0]!);
+  expect([...sent.searchParams.keys()]).toEqual(["url"]);
+  expect(sent.searchParams.get("url")).toBe(IMAGE);
+  expect(otherApiCalls).toEqual([]);
+});
+
+test("paste mode: when the probe is refused, the browser's warning stands", async ({ page }) => {
+  await paste(page, null, 429);
+
+  await expect(page.getByText(/og:image could not be verified/).first()).toBeVisible();
+  await expect(page.getByText("Grade: F", { exact: true })).toHaveCount(0);
+});

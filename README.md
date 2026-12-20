@@ -295,7 +295,7 @@ A missing or unreachable `og:image` **caps the grade at F** (`score.gated: true`
 
 Limits are tiered by the **target** you ask MetaPeek to analyze, per client IP:
 
-| Target host                      | Standard API (`/api/analyze`, `/api/fetch`, `/api/ai-check`) | SPA render (`/api/fetch-spa`, headless Chromium) |
+| Target host                      | Standard API (`/api/analyze`, `/api/fetch`, `/api/ai-check`, `/api/image-probe`) | SPA render (`/api/fetch-spa`, headless Chromium) |
 | -------------------------------- | ------------------------------------------------------------ | ------------------------------------------------ |
 | `*.illinois.gov`, `*.icjia.app`  | 30/min · 125/day                                             | 3/min · 12/day                                   |
 | Everything else                  | 5/min · 50/day                                               | 1/min · 10/day                                   |
@@ -418,7 +418,7 @@ curl -s "https://metapeek.icjia.app/api/analyze?url=https://r3.illinois.gov" \
 }
 ```
 
-`indexability.verdict` is `indexable`, `at-risk` (a canonical points elsewhere) or `blocked`. `/api/analyze` makes one request to the target, so the robots.txt signal is `unknown` here and there is no sitemap check; `GET /api/ai-check?url=…` returns `robotsTxt`, `llmsTxt` and a `sitemap` summary (`status`, `kind`, `entryCount`, `containsPage`); with `&image=<og:image URL>` it also returns `image` (`reachable`, `contentType`), the same probe `/api/analyze` runs. The web UI combines the two. `indexability` and `seoInsights` are advisory and never change `score`.
+`indexability.verdict` is `indexable`, `at-risk` (a canonical points elsewhere) or `blocked`. `/api/analyze` makes one request to the target, so the robots.txt signal is `unknown` here and there is no sitemap check; `GET /api/ai-check?url=…` returns `robotsTxt`, `llmsTxt` and a `sitemap` summary (`status`, `kind`, `entryCount`, `containsPage`); with `&image=<og:image URL>` it also returns `image` (`reachable`, `contentType`), the same probe `/api/analyze` runs. `GET /api/image-probe?url=<og:image URL>` returns that `image` object alone. The web UI combines the two. `indexability` and `seoInsights` are advisory and never change `score`.
 
 `statusCode` is the **target's** HTTP status. A page that answers 403, 404 or 5xx is still parsed and scored — that is what a crawler would see — so check `statusCode` before trusting a score: a 403 usually means a bot challenge, not the real page.
 
@@ -770,6 +770,7 @@ icjia-metapeek/
 │   │   ├── fetch.post.ts    # POST /api/fetch — raw HTML proxy ✅
 │   │   ├── analyze.get.ts   # GET /api/analyze — full analysis JSON ✅
 │   │   ├── ai-check.get.ts  # GET /api/ai-check — robots.txt, llms.txt, sitemap, og:image probe ✅
+│   │   ├── image-probe.get.ts # GET /api/image-probe — og:image probe alone (Paste HTML mode) ✅
 │   │   └── status.get.ts    # GET /api/status — service status JSON ✅
 │   ├── middleware/
 │   │   └── rate-limit.ts    # Tiered rate limiting for all /api/* routes ✅
@@ -824,10 +825,10 @@ icjia-metapeek/
 │   ├── cli/
 │   │   ├── parity.test.ts           # The real CLI's output vs the web app's modules
 │   │   └── units.test.ts            # Arguments, terminal sanitizing, sitemap, image size
-│   └── e2e/                 # Playwright E2E tests (17)
+│   └── e2e/                 # Playwright E2E tests (19)
 │       ├── accessibility.spec.ts    # axe-core WCAG 2.1 AA + keyboard (6 tests)
 │       ├── reset-behavior.spec.ts   # Reset race + top-bar gating (2 tests)
-│       ├── og-image-probe.spec.ts   # Dead og:image fails; browser-only failure warns (4 tests)
+│       ├── og-image-probe.spec.ts   # Dead og:image fails; browser-only failure warns (6 tests)
 │       └── seo-insights.spec.ts     # SEO Insights panel (3 tests)
 ├── public/                  # Static assets
 │   ├── favicon.png
@@ -1076,13 +1077,13 @@ All five phases are complete. For ongoing development:
 ### Testing Requirements
 
 - **Unit, security, integration & CLI tests:** 520 tests covering the isomorphic core (`shared/`), composables, utilities, report builders, the server proxy, rate limiting, and the CLI (including its parity with the web app)
-- **E2E:** 17 Playwright tests — 6 accessibility (axe-core, zero WCAG 2.1 AA violations, plus keyboard navigation), 2 reset behavior, 3 SEO insights, 4 og:image probe, 2 shared-link (`?url=`)
+- **E2E:** 19 Playwright tests — 6 accessibility (axe-core, zero WCAG 2.1 AA violations, plus keyboard navigation), 2 reset behavior, 3 SEO insights, 6 og:image probe, 2 shared-link (`?url=`)
 - **Lighthouse:** Accessibility score must be 100; Performance score must be ≥ 98 on mobile
 - **Manual testing:** Keyboard-only navigation must work
 - **Screen reader:** Test with NVDA or VoiceOver
 - **Linting:** Zero ESLint errors or warnings
 
-Run `pnpm test:all` to execute the complete test suite (520 unit/security/integration/CLI + 17 e2e = 537 tests).
+Run `pnpm test:all` to execute the complete test suite (520 unit/security/integration/CLI + 19 e2e = 539 tests).
 
 ### Accessibility Standards
 
@@ -1501,7 +1502,7 @@ Three dependency CVEs (`undici`, `h3`, `fast-xml-parser`) pinned out via overrid
 - Site-wide daily budgets cap worst-case spend; no single client may hold more than 25% of one
 - A store outage falls back to a per-instance memory limiter; a rejected log row never disables the durable limiter
 - The limiter bounds its own work: an over-long target URL is dropped before it is parsed or stored
-- See [Rate Limits](#rate-limits) for the tier table. Paste-HTML mode involves no server request and is never limited
+- See [Rate Limits](#rate-limits) for the tier table. Paste-HTML mode analyzes in the browser and is never limited: the pasted HTML is not sent anywhere. The one thing it sends is the og:image URL, to `/api/image-probe`, to learn whether the image answers; if that call is refused or the browser is offline, the analysis is unaffected
 
 **Input and output handling**
 
