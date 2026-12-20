@@ -6,6 +6,11 @@
  * Derives origin from the URL, fetches {origin}/robots.txt and {origin}/llms.txt
  * in parallel, following redirects. Returns null for either if they 404 or fail.
  *
+ * Optional `image=<absolute og:image URL>`: the image is probed as well
+ * (status and content type only — the probe /api/analyze and the CLI use),
+ * so the page can tell a dead og:image from one its browser merely could not
+ * load.
+ *
  * @module server/api/ai-check.get
  */
 
@@ -20,6 +25,7 @@ import {
   getUserAgent,
 } from "../utils/logger";
 import { fetchSiteFiles } from "../utils/site-files";
+import { probeImageUrl } from "../utils/fetcher";
 import { safeEqual } from "../utils/auth";
 import metapeekConfig from "../../metapeek.config";
 
@@ -42,6 +48,24 @@ export default defineEventHandler(async (event) => {
       statusCode: 400,
       message: `URL exceeds maximum length of ${metapeekConfig.proxy.maxUrlLength} characters`,
     });
+  }
+
+  // Optional og:image to probe. Anything that is not a plain http(s) URL of
+  // sane length is ignored rather than refused: the probe is a courtesy to
+  // the page, and probeImageUrl applies the SSRF rules itself.
+  let imageUrl: string | null = null;
+  if (
+    typeof query.image === "string" &&
+    query.image.length <= metapeekConfig.proxy.maxUrlLength
+  ) {
+    try {
+      const parsed = new URL(query.image);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        imageUrl = parsed.href;
+      }
+    } catch {
+      imageUrl = null;
+    }
   }
 
   // Optional: Bearer token authentication (same as /api/analyze and /api/fetch)
@@ -95,10 +119,15 @@ export default defineEventHandler(async (event) => {
   const startedAt = Date.now();
 
   try {
-    const { robotsTxt, llmsTxt, sitemap } = await fetchSiteFiles(
-      url,
-      validation.resolvedAddresses!,
-    );
+    const [{ robotsTxt, llmsTxt, sitemap }, probe] = await Promise.all([
+      fetchSiteFiles(url, validation.resolvedAddresses!),
+      // Never throws; {} means "could not tell", which is reported as null.
+      imageUrl ? probeImageUrl(imageUrl) : null,
+    ]);
+    const image =
+      probe && probe.reachable !== undefined
+        ? { reachable: probe.reachable, contentType: probe.contentType }
+        : null;
 
     logSuccess({
       requestId,
@@ -118,6 +147,7 @@ export default defineEventHandler(async (event) => {
       robotsTxt,
       llmsTxt,
       sitemap,
+      image,
     };
   } catch (error: unknown) {
     // The fetches above soft-fail, so reaching here is a fault in this

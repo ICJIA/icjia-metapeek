@@ -61,10 +61,12 @@ Only the score decides the exit status. Indexability, SEO insights and AI readin
 
 **What a terminal cannot show.** The visual platform previews (Facebook, LinkedIn, X, WhatsApp, Slack, iMessage, Google), the crop previews and the tag editor are interactive screens in the web app; the CLI reports the data behind them.
 
-**Two places where the result can differ from the web page:**
+**A broken og:image is judged the same way everywhere.** The CLI, the web page (Fetch URL) and `/api/analyze` all ask the image's server with the same probe: a URL that answers 404, or serves a web page instead of an image, is a definite failure and caps the grade at F.
 
-1. **A broken og:image.** The web page loads the image in your browser and, when that fails, can only warn (it cannot tell a dead link from hotlink protection). The CLI asks the image's server directly — the same probe `/api/analyze` uses — so a URL that answers 404, or serves a web page instead of an image, is a definite failure and caps the grade at F.
-2. **SVG and AVIF og:images.** A browser can measure them; the CLI reads sizes from PNG, JPEG, GIF and WebP only. Other formats are reported as reachable with the size not read, which never lowers the score.
+**Two places where the result can still differ from the web page:**
+
+1. **SVG and AVIF og:images.** A browser can measure them; the CLI reads sizes from PNG, JPEG, GIF and WebP only. Other formats are reported as reachable with the size not read, which never lowers the score.
+2. **Pasted HTML with a broken og:image.** The web app's Paste HTML mode makes no request to MetaPeek's server, by design, so it knows only that the image did not load in the browser and warns. `--html-file` probes the image and can fail it.
 
 Like the web page, the CLI analyzes the page's `<head>` when fetching a URL, so JSON-LD placed in the `<body>` is seen only with `--html-file`. (`/api/analyze` parses the whole document; that difference is between the web page and the API, not the CLI.)
 

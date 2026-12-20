@@ -29,27 +29,40 @@ export function useAiReadiness() {
   } | null>(null);
 
   /**
+   * The server's probe of the og:image from the last /api/ai-check: whether
+   * the URL answers, and with what content type. Null until it has answered,
+   * in paste mode, and when nothing definite was learned.
+   */
+  const imageProbe = shallowRef<AiCheckResponse["image"]>(null);
+
+  /**
    * Runs AI readiness assessment for paste HTML mode (no server fetch needed).
    */
   const assessFromHtml = (tags: MetaTags) => {
     siteFiles.value = null;
+    imageProbe.value = null;
     aiResult.value = assessAiReadiness(tags, { pasteMode: true });
   };
 
   /**
    * Runs AI readiness assessment for URL fetch mode.
    * Fetches robots.txt and llms.txt via /api/ai-check, then combines with meta tags.
+   *
+   * @param imageUrl - The page's og:image as an absolute URL; probed by the
+   *   same request, so it costs no extra call
    */
-  const assessFromUrl = async (tags: MetaTags, url: string) => {
+  const assessFromUrl = async (tags: MetaTags, url: string, imageUrl?: string) => {
     aiLoading.value = true;
     siteFiles.value = null;
+    imageProbe.value = null;
     const run = ++runId;
 
     try {
       const response = await $fetch<AiCheckResponse>("/api/ai-check", {
-        params: { url },
+        params: imageUrl ? { url, image: imageUrl } : { url },
       });
       if (run !== runId) return; // superseded by a newer analysis or a reset
+      imageProbe.value = response.image ?? null;
       siteFiles.value = {
         robotsTxt: response.robotsTxt,
         sitemap: response.sitemap ?? null,
@@ -74,6 +87,7 @@ export function useAiReadiness() {
   const reset = () => {
     runId++;
     siteFiles.value = null;
+    imageProbe.value = null;
     aiResult.value = null;
     aiLoading.value = false;
   };
@@ -82,6 +96,7 @@ export function useAiReadiness() {
     aiResult: readonly(aiResult),
     aiLoading: readonly(aiLoading),
     siteFiles,
+    imageProbe,
     assessFromHtml,
     assessFromUrl,
     reset,

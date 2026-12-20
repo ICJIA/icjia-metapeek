@@ -51,6 +51,21 @@ A full axe-core (WCAG 2.1 AA) accessibility audit was performed on 2026-03-26 us
 
 ---
 
+## [0.25.0] - 2026-12-20
+
+### Changed
+
+- **A dead og:image now fails the page in the web app, as it already did in the CLI and `/api/analyze`.** The page used to know only that the image had not loaded in the visitor's browser, which might be hotlink protection, so it showed a yellow "could not be verified". It now asks the server too: `/api/ai-check` accepts the og:image URL (`&image=…`) and probes it alongside robots.txt and the sitemap, in the request the page was already making. An image URL that answers 4xx/5xx, points at a private address, or serves something other than an image is red and caps the grade at F. An image the server reaches but the browser could not load is no longer a warning at all; with no answer from the probe, the browser's warning stands as before. This closes the "Known difference" listed under 0.24.0.
+- Paste HTML mode is unchanged: it makes no server request, so a broken image there is still a warning.
+
+### Security
+
+- The new `image` parameter goes through `probeImageUrl`, the probe `/api/analyze` already uses: full SSRF validation and DNS pinning, a status and a content type returned, never a body. Anything that is not an http(s) URL of permitted length is ignored. It adds no route and no rate-limit path; the request is counted as the `/api/ai-check` call it rides on.
+
+### Tests
+
+- `tests/e2e/og-image-probe.spec.ts` (4): unreachable image fails; a URL serving HTML fails; reachable-but-blocked-in-browser does not; no probe answer keeps the warning. 514 unit and 17 end-to-end tests pass.
+
 ## [0.24.2] - 2026-12-20
 
 ### Security

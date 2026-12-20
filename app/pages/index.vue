@@ -74,7 +74,7 @@ const { generateDiagnostics } = useDiagnostics();
 const { computeScore } = useMetaScore();
 const { fetchUrl } = useFetchProxy();
 const fetchStatus = useFetchStatus();
-const { aiResult, aiLoading, siteFiles, assessFromHtml, assessFromUrl, reset: resetAi } = useAiReadiness();
+const { aiResult, aiLoading, siteFiles, imageProbe, assessFromHtml, assessFromUrl, reset: resetAi } = useAiReadiness();
 const { seoInsightsResult, assessFromHtml: assessSeoFromHtml, assessFromUrl: assessSeoFromUrl, setSiteContext: setSeoSiteContext, reset: resetSeo } = useSeoInsights();
 
 // robots.txt and the sitemap arrive from /api/ai-check after the page itself;
@@ -143,6 +143,29 @@ const metaScore = computed(() =>
 const analysisEpoch = ref(0);
 
 /**
+ * Everything known about the og:image: what the browser measured
+ * (ImageAnalysis) and what the server's probe found (/api/ai-check, URL mode
+ * only). The probe is what lets a dead image fail outright, as it does in
+ * /api/analyze and the CLI; the browser alone can only warn.
+ */
+const imageEvidence = computed<ImageAnalysisResult | undefined>(() => {
+  const probe = imageProbe.value;
+  if (!probe || probe.reachable === undefined) return imageAnalysisResult.value;
+  return {
+    ...(imageAnalysisResult.value ?? { width: 0, height: 0, overallStatus: null }),
+    reachable: probe.reachable,
+    contentType: probe.contentType,
+  };
+});
+
+// The probe answers after the page has been analyzed: fold it in when it does.
+watch(imageProbe, () => {
+  if (parsedTags.value && diagnostics.value) {
+    diagnostics.value = generateDiagnostics(parsedTags.value, imageEvidence.value);
+  }
+});
+
+/**
  * Parses input HTML and generates diagnostics. Called on paste (debounced) or programmatically.
  */
 const analyze = () => {
@@ -155,10 +178,7 @@ const analyze = () => {
   }
 
   parsedTags.value = parseMetaTags(inputHtml.value);
-  diagnostics.value = generateDiagnostics(
-    parsedTags.value,
-    imageAnalysisResult.value,
-  );
+  diagnostics.value = generateDiagnostics(parsedTags.value, imageEvidence.value);
   hasAnalyzed.value = true;
   assessFromHtml(parsedTags.value);
   assessSeoFromHtml(parsedTags.value);
@@ -174,7 +194,7 @@ const handleImageAnalysisComplete = (result: ImageAnalysisResult) => {
 
   // Regenerate diagnostics with image dimension data
   if (parsedTags.value) {
-    diagnostics.value = generateDiagnostics(parsedTags.value, result);
+    diagnostics.value = generateDiagnostics(parsedTags.value, imageEvidence.value);
   }
 };
 
@@ -336,7 +356,7 @@ const handleFetchUrl = async () => {
 
     // Store results
     parsedTags.value = tags;
-    diagnostics.value = generateDiagnostics(tags, imageAnalysisResult.value);
+    diagnostics.value = generateDiagnostics(tags, imageEvidence.value);
     hasAnalyzed.value = true;
     rawHeadHtml.value = response.head;
     fetchedFinalUrl.value = response.finalUrl || inputUrl.value;
@@ -356,7 +376,11 @@ const handleFetchUrl = async () => {
 
     // Trigger AI readiness check (non-blocking). robots.txt and llms.txt
     // belong to the origin the page finally lives on, not the one typed.
-    assessFromUrl(tags, response.finalUrl || inputUrl.value);
+    assessFromUrl(
+      tags,
+      response.finalUrl || inputUrl.value,
+      resolveUrl(tags.og.image, response.finalUrl || inputUrl.value),
+    );
     const seoContext: SeoPageContext = {
       pageUrl: response.finalUrl || inputUrl.value,
       statusCode: response.statusCode,
@@ -437,14 +461,18 @@ const handleFetchSpa = async () => {
 
     const tags = parseMetaTags(response.head);
     parsedTags.value = tags;
-    diagnostics.value = generateDiagnostics(tags, imageAnalysisResult.value);
+    diagnostics.value = generateDiagnostics(tags, imageEvidence.value);
     hasAnalyzed.value = true;
     rawHeadHtml.value = response.head;
     fetchedFinalUrl.value = response.finalUrl || inputUrl.value;
     renderedWithJs.value = true;
 
     // Trigger AI readiness check (non-blocking)
-    assessFromUrl(tags, response.finalUrl || inputUrl.value);
+    assessFromUrl(
+      tags,
+      response.finalUrl || inputUrl.value,
+      resolveUrl(tags.og.image, response.finalUrl || inputUrl.value),
+    );
     // Status, redirects and headers come from the plain fetch of the same
     // URL (the renderer does not report them); the comparison shows which
     // tags a crawler without JavaScript would miss.

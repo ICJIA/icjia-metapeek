@@ -250,4 +250,9 @@ export interface AiCheckResponse {
   robotsTxt: string | null;
   llmsTxt: string | null;
   sitemap?: SitemapCheckResult | null;
+  /**
+   * Server-side probe of the page's og:image, when the request named one.
+   * Null when no image was sent or nothing definite was learned.
+   */
+  image?: Pick<ImageAnalysisResult, "reachable" | "contentType"> | null;
 }

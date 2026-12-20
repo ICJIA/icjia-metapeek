@@ -418,7 +418,7 @@ curl -s "https://metapeek.icjia.app/api/analyze?url=https://r3.illinois.gov" \
 }
 ```
 
-`indexability.verdict` is `indexable`, `at-risk` (a canonical points elsewhere) or `blocked`. `/api/analyze` makes one request to the target, so the robots.txt signal is `unknown` here and there is no sitemap check; `GET /api/ai-check?url=…` returns `robotsTxt`, `llmsTxt` and a `sitemap` summary (`status`, `kind`, `entryCount`, `containsPage`). The web UI combines the two. `indexability` and `seoInsights` are advisory and never change `score`.
+`indexability.verdict` is `indexable`, `at-risk` (a canonical points elsewhere) or `blocked`. `/api/analyze` makes one request to the target, so the robots.txt signal is `unknown` here and there is no sitemap check; `GET /api/ai-check?url=…` returns `robotsTxt`, `llmsTxt` and a `sitemap` summary (`status`, `kind`, `entryCount`, `containsPage`); with `&image=<og:image URL>` it also returns `image` (`reachable`, `contentType`), the same probe `/api/analyze` runs. The web UI combines the two. `indexability` and `seoInsights` are advisory and never change `score`.
 
 `statusCode` is the **target's** HTTP status. A page that answers 403, 404 or 5xx is still parsed and scored — that is what a crawler would see — so check `statusCode` before trusting a score: a 403 usually means a bot challenge, not the real page.
 
@@ -769,7 +769,7 @@ icjia-metapeek/
 │   ├── api/
 │   │   ├── fetch.post.ts    # POST /api/fetch — raw HTML proxy ✅
 │   │   ├── analyze.get.ts   # GET /api/analyze — full analysis JSON ✅
-│   │   ├── ai-check.get.ts  # GET /api/ai-check — robots.txt/llms.txt ✅
+│   │   ├── ai-check.get.ts  # GET /api/ai-check — robots.txt, llms.txt, sitemap, og:image probe ✅
 │   │   └── status.get.ts    # GET /api/status — service status JSON ✅
 │   ├── middleware/
 │   │   └── rate-limit.ts    # Tiered rate limiting for all /api/* routes ✅
@@ -824,9 +824,10 @@ icjia-metapeek/
 │   ├── cli/
 │   │   ├── parity.test.ts           # The real CLI's output vs the web app's modules
 │   │   └── units.test.ts            # Arguments, terminal sanitizing, sitemap, image size
-│   └── e2e/                 # Playwright E2E tests (13)
+│   └── e2e/                 # Playwright E2E tests (17)
 │       ├── accessibility.spec.ts    # axe-core WCAG 2.1 AA + keyboard (6 tests)
 │       ├── reset-behavior.spec.ts   # Reset race + top-bar gating (2 tests)
+│       ├── og-image-probe.spec.ts   # Dead og:image fails; browser-only failure warns (4 tests)
 │       └── seo-insights.spec.ts     # SEO Insights panel (3 tests)
 ├── public/                  # Static assets
 │   ├── favicon.png
@@ -1075,13 +1076,13 @@ All five phases are complete. For ongoing development:
 ### Testing Requirements
 
 - **Unit, security, integration & CLI tests:** 514 tests covering the isomorphic core (`shared/`), composables, utilities, report builders, the server proxy, rate limiting, and the CLI (including its parity with the web app)
-- **E2E:** 13 Playwright tests — 6 accessibility (axe-core, zero WCAG 2.1 AA violations, plus keyboard navigation), 2 reset behavior, 3 SEO insights
+- **E2E:** 17 Playwright tests — 6 accessibility (axe-core, zero WCAG 2.1 AA violations, plus keyboard navigation), 2 reset behavior, 3 SEO insights, 4 og:image probe, 2 shared-link (`?url=`)
 - **Lighthouse:** Accessibility score must be 100; Performance score must be ≥ 98 on mobile
 - **Manual testing:** Keyboard-only navigation must work
 - **Screen reader:** Test with NVDA or VoiceOver
 - **Linting:** Zero ESLint errors or warnings
 
-Run `pnpm test:all` to execute the complete test suite (514 unit/security/integration/CLI + 13 e2e = 527 tests).
+Run `pnpm test:all` to execute the complete test suite (514 unit/security/integration/CLI + 17 e2e = 531 tests).
 
 ### Accessibility Standards
 
