@@ -51,6 +51,12 @@ A full axe-core (WCAG 2.1 AA) accessibility audit was performed on 2026-03-26 us
 
 ---
 
+## [0.24.1] - 2026-12-20
+
+### Security
+
+- **CLI 3.0.1: the Markdown, AI-assistant and HTML reports are stripped of terminal control characters, and sitemap-mode Markdown escapes URLs and error messages.** 3.0.0 sanitized only the terminal report; a hostile page could put escape sequences into the other formats, and a hostile sitemap could put Markdown into the batch report. Found by the automated review of the 0.24.0 commit. Details in [packages/cli/CHANGELOG.md](packages/cli/CHANGELOG.md). The web app is not affected. Tests: `tests/cli/units.test.ts`.
+
 ## [0.24.0] - 2026-12-20
 
 ### Changed

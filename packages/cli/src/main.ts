@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import { analyzeUrl, analyzeHtml, normalizeUrl, type CliResult } from "./analyze";
 import { fetchSitemapUrls } from "./sitemap";
 import { clean, palette, passes, toHtml, toJson, toLlm, toMarkdown, toTerminal, type Palette } from "./format";
+import { mdEscape } from "../../../app/utils/exporters";
 import { CliError, messageOf } from "./errors";
 
 const CLI_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -264,10 +265,13 @@ async function runSitemap(options: Options, c: Palette): Promise<number> {
       ) + "\n",
     );
   } else if (options.format === "markdown") {
+    // URLs come from another site's sitemap and messages can quote them:
+    // escaped like every other page-derived value in a Markdown report.
+    const md = (value: unknown) => mdEscape(clean(value));
     const lines = [
       "# metapeek — sitemap audit",
       "",
-      `**Sitemap:** ${clean(sitemapUrl)}`,
+      `**Sitemap:** ${md(sitemapUrl)}`,
       "",
       `**Total URLs:** ${results.length}`,
       "",
@@ -276,12 +280,12 @@ async function runSitemap(options: Options, c: Palette): Promise<number> {
     ];
     for (const r of results) {
       if (!r.ok) {
-        lines.push(`| ❌ | ERR | -- | -- | -- | ${clean(r.url)} — ${clean(r.message).replaceAll("|", "\\|")} |`);
+        lines.push(`| ❌ | ERR | -- | -- | -- | ${md(r.url)} — ${md(r.message)} |`);
         continue;
       }
       const emoji = passes(r) ? "✅" : r.score.grade === "C" ? "⚠️" : "❌";
       lines.push(
-        `| ${emoji} | ${r.score.grade} | ${r.score.overall} | ${r.indexability?.verdict ?? "--"} | ${r.aiReadiness?.verdict ?? "--"} | ${clean(r.finalUrl ?? r.url).replaceAll("|", "%7C")} |`,
+        `| ${emoji} | ${r.score.grade} | ${r.score.overall} | ${r.indexability?.verdict ?? "--"} | ${r.aiReadiness?.verdict ?? "--"} | ${md(r.finalUrl ?? r.url)} |`,
       );
     }
     lines.push("", `**Summary:** ${results.length} analyzed, ${pass} pass, ${fail} fail, ${error} error`, "", `*Analyzed in ${timing}ms*`, "");

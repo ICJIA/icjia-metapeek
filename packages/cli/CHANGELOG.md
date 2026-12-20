@@ -8,6 +8,27 @@ and the CLI follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [3.0.1] - 2026-12-20
+
+### Security
+
+- **`--format markdown`, `llm` and `html` are stripped of terminal control
+  characters too.** 3.0.0 sanitized the terminal report only. The other
+  formats escape for Markdown and HTML, not for a terminal, and the Markdown
+  report quotes the page's raw `<head>`, so a page could put escape
+  sequences into a report printed to the screen. Line breaks and tabs are
+  kept; everything else `clean()` removes is removed.
+- **`--sitemap --format markdown` escapes URLs and error messages** with the
+  web app's `mdEscape`, like every other page-derived value. A sitemap entry
+  could previously carry Markdown (a link, an image) into the report.
+- **Sitemap entries are kept in parsed form** (`new URL(loc).href`), so
+  spaces and control characters arrive percent-encoded; an entry that does
+  not parse is skipped.
+
+Found by the automated review of the 3.0.0 commit.
+
+---
+
 ## [3.0.0] - 2026-12-20
 
 The CLI now runs the web app's own analysis code instead of a separate

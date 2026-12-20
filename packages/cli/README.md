@@ -167,7 +167,7 @@ Two things to tell it as well:
 ```jsonc
 {
   "ok": true,
-  "cliVersion": "3.0.0",
+  "cliVersion": "3.0.1",
   "mode": "url",                 // "html" for --html-file
   "url": "https://example.com",
   "finalUrl": "https://example.com/",
@@ -223,7 +223,7 @@ To analyze a page on a private address, fetch it yourself and pass the HTML with
 **What it prints:**
 
 - Terminal reports strip control characters, escape sequences and Unicode direction overrides from everything that came from the page, so a title cannot repaint or spoof the terminal.
-- Markdown and HTML reports use the web app's exporters, which escape every page-derived value.
+- Markdown and HTML reports use the web app's exporters, which escape every page-derived value. Like the AI-assistant report, they are also stripped of control characters and direction overrides before printing (line breaks and tabs are kept), so viewing one in a terminal is as safe as the terminal report.
 - JSON is emitted by `JSON.stringify`; control characters are escaped, never raw.
 - None of this makes the *content* trustworthy. See [Using it from an LLM or agent](#using-it-from-an-llm-or-agent).
 

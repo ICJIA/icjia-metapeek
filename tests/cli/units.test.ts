@@ -4,7 +4,7 @@
  */
 import { describe, it, expect } from "vitest";
 import { parseArgs } from "../../packages/cli/src/main";
-import { clean, palette, passes, toJson, toTerminal } from "../../packages/cli/src/format";
+import { clean, cleanReport, palette, passes, toHtml, toJson, toLlm, toMarkdown, toTerminal } from "../../packages/cli/src/format";
 import { extractSitemapUrls } from "../../packages/cli/src/sitemap";
 import { analyzeHtml } from "../../packages/cli/src/analyze";
 import { findHeadlessShell } from "../../packages/cli/src/render";
@@ -64,6 +64,35 @@ describe("terminal output is safe to print", () => {
     // JSON escapes them rather than emitting them raw.
     // eslint-disable-next-line no-control-regex
     expect(toJson(result)).not.toMatch(/[\u0000-\u0009\u000b-\u001f]/);
+  });
+
+  it("the Markdown, AI-assistant and HTML reports carry no escape sequences either", async () => {
+    const esc = "\u001b";
+    const html = `<html lang="en"><head><title>T${esc}[2J${esc}]0;owned\u0007</title>
+      <meta name="description" content="d${esc}[1;31m\u202e">
+      <meta property="og:title" content="${esc}[H"><!-- ${esc}[5m raw head is quoted in the report -->
+      <meta name="author" content="a\u009b31m"></head></html>`;
+    const result = await analyzeHtml(html, null, { siteChecks: true }, "0.0.0");
+    for (const report of [toMarkdown(result), toLlm(result), toHtml(result)]) {
+      expect(report.length).toBeGreaterThan(100);
+      expect(report).toContain("\n");
+      // eslint-disable-next-line no-control-regex
+      expect(report).not.toMatch(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/);
+    }
+  });
+
+  it("sitemap entries come out percent-encoded", () => {
+    const urls = extractSitemapUrls(
+      `<urlset><url><loc>https://a.test/x y|[z](https://evil.test)\u001b[2J</loc></url></urlset>`,
+    );
+    expect(urls).toHaveLength(1);
+    expect(urls[0]).not.toContain(" ");
+    expect(urls[0]).not.toContain("\u001b");
+    expect(urls[0]!.startsWith("https://a.test/x%20y")).toBe(true);
+  });
+
+  it("cleanReport keeps line breaks and tabs", () => {
+    expect(cleanReport("a\n\tb\u001b[31m\r\nc")).toBe("a\n\tb[31m\nc");
   });
 
   it("JSON output omits the parsed HTML source", async () => {

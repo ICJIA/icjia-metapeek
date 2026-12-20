@@ -51,10 +51,24 @@ export function palette(color: boolean): Palette {
 export function clean(value: unknown, max = 400): string {
   const text = String(value ?? "")
     // eslint-disable-next-line no-control-regex
-    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, "")
+    .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, "")
     .replace(/\s+/g, " ")
     .trim();
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+/**
+ * A whole report made safe to print: the same characters clean() removes,
+ * but line breaks and tabs are kept. The Markdown, AI-assistant and HTML
+ * reports quote the page (and, in Markdown, its raw `<head>`), and their
+ * escaping is for Markdown and HTML, not for a terminal.
+ */
+export function cleanReport(text: string): string {
+  return text.replace(
+    // eslint-disable-next-line no-control-regex
+    /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,
+    "",
+  );
 }
 
 /** The result without the parsed HTML source, for `--json`. */
@@ -106,7 +120,7 @@ function markdownAppendix(result: CliResult): string {
 
 /** The web app's Markdown export, followed by the indexability and SEO checks. */
 export function toMarkdown(result: CliResult): string {
-  return (buildMarkdownReport(snapshot(result)) ?? "") + markdownAppendix(result);
+  return cleanReport((buildMarkdownReport(snapshot(result)) ?? "") + markdownAppendix(result));
 }
 
 /** The web app's "Copy for AI assistant" texts: issues, then AI readiness. */
@@ -114,12 +128,12 @@ export function toLlm(result: CliResult): string {
   const parts = [buildLlmIssuesReport(snapshot(result))];
   const ai = buildAiReadinessReport(result.aiReadiness);
   if (ai) parts.push(ai);
-  return parts.join("\n");
+  return cleanReport(parts.join("\n"));
 }
 
 /** The web app's standalone HTML report. */
 export function toHtml(result: CliResult): string {
-  return buildHtmlReport(snapshot(result)) ?? "";
+  return cleanReport(buildHtmlReport(snapshot(result)) ?? "");
 }
 
 /**

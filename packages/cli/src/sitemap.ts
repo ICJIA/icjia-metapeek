@@ -46,7 +46,15 @@ export function extractSitemapUrls(xml: string): string[] {
     let loc = xml.slice(open + 5, close).trim();
     if (loc.startsWith("<![CDATA[") && loc.endsWith("]]>")) loc = loc.slice(9, -3).trim();
     loc = decodeXml(loc);
-    if (/^https?:\/\//i.test(loc)) urls.add(loc);
+    if (/^https?:\/\//i.test(loc)) {
+      // Kept in its parsed form: spaces, control characters and the like
+      // come out percent-encoded, so an entry is a URL and nothing else.
+      try {
+        urls.add(new URL(loc).href);
+      } catch {
+        // not a URL: skipped
+      }
+    }
     from = close + 6;
   }
   if (urls.size === 0) throw new CliError("No URLs found in the sitemap.");
