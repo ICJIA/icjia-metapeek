@@ -51,7 +51,7 @@ A full axe-core (WCAG 2.1 AA) accessibility audit was performed on 2026-03-26 us
 
 ---
 
-## [Unreleased]
+## [0.27.0] - 2026-12-21
 
 ### Changed
 
