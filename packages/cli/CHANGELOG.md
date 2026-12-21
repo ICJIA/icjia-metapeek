@@ -8,6 +8,21 @@ and the CLI follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [3.1.0] - 2026-12-21
+
+### Changed
+
+- **The llms.txt check reads the file's format, not just its presence.**
+  Any non-empty `/llms.txt` used to pass. The check, shared with the web app
+  (0.27.0), now applies the three tests of Lighthouse's Agentic Browsing
+  `llms-txt` audit: an H1, at least one Markdown link (a bare URL does not
+  count), and 50 or more characters. A file that misses one is reported as
+  `warn` in `aiReadiness.checks`, with what is missing in `message` and how
+  to fix it in `suggestion`; an HTML page served at `/llms.txt` is `fail`.
+  A site with such a file can move from `ready` to `partial`.
+
+---
+
 ## [3.0.2] - 2026-12-20
 
 ### Security

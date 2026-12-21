@@ -166,7 +166,7 @@ Two things to tell it as well:
 ```jsonc
 {
   "ok": true,
-  "cliVersion": "3.0.2",
+  "cliVersion": "3.1.0",
   "mode": "url",                 // "html" for --html-file
   "url": "https://example.com",
   "finalUrl": "https://example.com/",
