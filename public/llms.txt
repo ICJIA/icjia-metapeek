@@ -26,6 +26,6 @@ GET /api/analyze?url=<encoded-url> — Returns JSON with parsed meta tags, diagn
 
 ## Links
 
-- Live app: https://metapeek.icjia.app
-- Source code: https://github.com/ICJIA/icjia-metapeek
-- ICJIA: https://icjia.illinois.gov
+- [Live app](https://metapeek.icjia.app): the web tool
+- [Source code](https://github.com/ICJIA/icjia-metapeek): GitHub repository, README and changelog
+- [ICJIA](https://icjia.illinois.gov): Illinois Criminal Justice Information Authority

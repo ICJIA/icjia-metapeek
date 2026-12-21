@@ -488,6 +488,14 @@ function checkRobotsTxt(robotsTxt: string | null): AiReadinessCheck {
   };
 }
 
+/** An HTML document where a Markdown file should be. */
+const LLMS_HTML_DOCUMENT_RE = /^\s*<(!doctype\s+html|html)\b/i;
+/** A line that is an H1: "# Title", not "## Title" and not "#tag". */
+const LLMS_H1_RE = /^[^\S\r\n]*#[^\S\r\n]+.+/m;
+/** A Markdown link, "[text](target)", on one line. */
+const LLMS_LINK_RE = /\[[^[\]\r\n]+\]\([^)\r\n]+\)/;
+const LLMS_MIN_LENGTH = 50;
+
 function checkLlmsTxt(llmsTxt: string | null): AiReadinessCheck {
   const id = "llms-txt";
   const label = "llms.txt";
@@ -503,12 +511,58 @@ function checkLlmsTxt(llmsTxt: string | null): AiReadinessCheck {
     };
   }
 
+  const detail = llmsTxt.trim();
+
+  // A server that answers every unknown path with its app shell, or a bot
+  // challenge page, is not an llms.txt.
+  if (LLMS_HTML_DOCUMENT_RE.test(llmsTxt)) {
+    return {
+      id,
+      label,
+      status: "fail",
+      message: "/llms.txt returned an HTML page, not an llms.txt file.",
+      suggestion:
+        "The server answered /llms.txt with HTML: a fallback page for a missing file, or a bot-protection challenge. Serve a Markdown file there. See llmstxt.org for the specification.",
+      detail,
+    };
+  }
+
+  // The same three tests, with the same patterns, as Lighthouse's Agentic
+  // Browsing "llms-txt" audit, so a file that is green here is green there.
+  const problems: string[] = [];
+  const fixes: string[] = [];
+  if (!LLMS_H1_RE.test(llmsTxt)) {
+    problems.push("no H1 heading");
+    fixes.push('Start the file with an H1 naming the site ("# Site name").');
+  }
+  if (!LLMS_LINK_RE.test(llmsTxt)) {
+    problems.push("no Markdown links");
+    fixes.push(
+      "Write its links as Markdown links, e.g. \"- [About](https://example.com/about): what the page covers\". A bare URL does not count as a link.",
+    );
+  }
+  if (llmsTxt.length < LLMS_MIN_LENGTH) {
+    problems.push(`very short (${llmsTxt.length} characters)`);
+    fixes.push("Add a summary of the site and links to its key pages.");
+  }
+
+  if (problems.length > 0) {
+    return {
+      id,
+      label,
+      status: "warn",
+      message: `llms.txt found, but it does not follow the llmstxt.org format: ${problems.join(", ")}.`,
+      suggestion: `${fixes.join(" ")} Lighthouse's Agentic Browsing audit fails an llms.txt for the same reasons.`,
+      detail,
+    };
+  }
+
   return {
     id,
     label,
     status: "pass",
-    message: "llms.txt found and non-empty.",
-    detail: llmsTxt.trim(),
+    message: "llms.txt found, with an H1 and Markdown links.",
+    detail,
   };
 }
 

@@ -51,6 +51,17 @@ A full axe-core (WCAG 2.1 AA) accessibility audit was performed on 2026-03-26 us
 
 ---
 
+## [Unreleased]
+
+### Changed
+
+- **The llms.txt check reads the file's format, not just its presence.** Any non-empty `/llms.txt` used to pass, so a file that Lighthouse's Agentic Browsing audit fails ("File does not appear to contain any links.") was green here. The check now applies that audit's three tests with the same patterns: an H1 (`# Site name`), at least one Markdown link (`[About](https://example.com/about)`; a bare URL does not count), and a length of 50 characters or more. A file that misses one is a warning that names what is missing and how to write it; an HTML page served at `/llms.txt` (a fallback page or a bot challenge) is a failure. Applies to the web app and the CLI, which share the check. A site with such a file can move from "ready" to "partial" if it already had another warning.
+- MetaPeek's own `public/llms.txt` wrote its links as bare URLs and would have failed the same audit; they are Markdown links now.
+
+### Tests
+
+- `tests/unit/aiReadinessLlmsTxt.test.ts` (8). 529 unit tests pass.
+
 ## [0.26.1] - 2026-12-20
 
 ### Security
