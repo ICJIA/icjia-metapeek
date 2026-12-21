@@ -1,17 +1,55 @@
 {
   "name": "@icjia/metapeek-cli",
-  "version": "3.1.1",
-  "private": true,
+  "version": "3.2.0",
   "type": "module",
   "description": "MetaPeek's meta tag, SEO and AI-readiness analysis as a command-line tool",
   "license": "MIT",
+  "author": "Illinois Criminal Justice Information Authority",
+  "homepage": "https://github.com/ICJIA/icjia-metapeek/tree/main/packages/cli#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ICJIA/icjia-metapeek.git",
+    "directory": "packages/cli"
+  },
+  "bugs": {
+    "url": "https://github.com/ICJIA/icjia-metapeek/issues"
+  },
+  "keywords": [
+    "meta-tags",
+    "open-graph",
+    "seo",
+    "og-image",
+    "llms-txt",
+    "ai-readiness",
+    "cli"
+  ],
   "engines": {
     "node": ">=22.18"
   },
   "bin": {
     "metapeek": "./metapeek"
   },
+  "files": [
+    "metapeek",
+    "dist",
+    "README.md",
+    "CHANGELOG.md"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
+    "build": "node build.mjs",
+    "prepack": "node build.mjs",
     "test": "./metapeek --tests"
+  },
+  "dependencies": {
+    "@sparticuz/chromium-min": "^158.0.1",
+    "h3": "^2.1.1",
+    "puppeteer-core": "^26.1.0",
+    "undici": "^8.14.1"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
   }
 }

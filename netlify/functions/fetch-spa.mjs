@@ -34,6 +34,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   checkRateLimit,
+  isCrossSiteRequest,
   createMemoryStore,
   hashIp,
 } from "../../shared/rate-limit-core.mjs";
@@ -473,6 +474,23 @@ export default async (req) => {
       status: 405,
       headers: { "Content-Type": "application/json" },
     });
+  }
+
+  // A page on another site can POST here without a preflight (a form with
+  // enctype="text/plain" can carry a JSON-shaped body), and every accepted
+  // request starts a browser. Refused before anything is parsed or counted.
+  if (
+    isCrossSiteRequest({
+      method: req.method,
+      site: req.headers.get("sec-fetch-site"),
+      mode: req.headers.get("sec-fetch-mode"),
+      dest: req.headers.get("sec-fetch-dest"),
+    })
+  ) {
+    return new Response(
+      JSON.stringify({ ok: false, error: "Cross-site requests to this API are not allowed." }),
+      { status: 403, headers: { "Content-Type": "application/json" } },
+    );
   }
 
   const startTime = Date.now();

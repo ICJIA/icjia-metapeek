@@ -97,6 +97,7 @@ export function useAiReadiness() {
       aiResult.value = assessAiReadiness(tags, {
         robotsTxt: response.robotsTxt,
         llmsTxt: response.llmsTxt,
+        ardJson: response.ardJson ?? null,
       });
     } catch {
       if (run !== runId) return;

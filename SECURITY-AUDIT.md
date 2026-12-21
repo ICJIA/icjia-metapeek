@@ -13,6 +13,7 @@ scrutiny in every scan.
 
 | Date | Scan | Headline result |
 |------|------|-----------------|
+| [2026-12-21](#scan--2026-12-21--full-red-team--blue-team-audit-0280) | Full red team / blue team audit, before the CLI's first npm release | 0 critical, 2 high, 2 medium, 9 low, 2 info — **15 fixed in 0.28.0 / CLI 3.2.0**, 4 accepted. No SSRF, rate-limit or credential bypass. Found: nesting that made the HTML parser and its queries quadratic; a quadratic slash trim reachable from a sitemap; other sites able to spend a visitor's quota; raw control characters in the CLI's JSON |
 | [2026-12-14](#scan--2026-12-14--full-red-team--blue-team-audit-0220) | Full red team / blue team audit | 0 critical, 3 high, 2 medium, 8 low/info — **13 fixed in 0.22.0**, 6 accepted. A hostile page on Lambda could not get past the renderer's proxy. Found: two quadratic paths and an unbounded response in the parser and limiter; Chromium running with the same-origin policy off; database functions that trusted their caller |
 | [2026-12-14](#scan--2026-12-14--residual-items-closed-0210) | Residual items closed | O-1, O-2, O-6, O-9 closed; two new findings fixed (connections to any port; `http://` og:image misreported as unreachable). **0.21.0** |
 | [2026-12-12](#scan--2026-12-12--full-red-team--blue-team-audit-0190) | Full red team / blue team audit | 0 critical, 4 high, 5 medium, 12 low/info — **21 fixed in 0.19.0**, 10 residual items open or accepted. Stale unsandboxed Chromium; audit drift with the CI watchdog disabled; rate limiter failed open on a NUL byte; quadratic regexes and a parser memory blowup on hostile HTML |
@@ -20,6 +21,102 @@ scrutiny in every scan.
 | [2026-07-17](#scan--2026-07-17--rate-limiting-was-never-active-rt-10-realized) | RT-10 realized in production | Rate limiting was **never active**; app-level enforcement shipped in 0.15.0 |
 | [2026-05-26](#scan--2026-05-26--supply-chain-cves--header-baseline) | Supply-chain CVEs + header baseline | 3 CVEs pinned out, CSP/COOP/CORP/Permissions-Policy hardened, yarn → pnpm |
 | [2026-03-26](#scan--2026-03-26--full-red-team--blue-team-audit) | Full red team / blue team audit | 0 critical, 3 high, 5 medium, 4 low. Posture: **GOOD** |
+
+---
+
+## Scan — 2026-12-21 — Full red team / blue team audit (0.28.0)
+
+**Scope:** The whole application, before `@icjia/metapeek-cli` is published to npm for the first
+time: the Nitro server; the browser client and the shared analysis code; the CLI, the npm package,
+the renderer and CI.
+**Result:** 0 critical, 2 high, 2 medium, 9 low, 2 info — **15 fixed in 0.28.0 / CLI 3.2.0**. Four items accepted.
+No way was found to make a fetcher reach an internal address, to get past the rate limiter, or to
+read a credential.
+
+**Method.**
+1. Three independent red-team reviews ran in parallel, each given one area and no conclusions:
+   the Nitro server; the client and analysis code; the CLI, package, renderer and CI. Each ran its
+   attacks locally (a loopback server, the built package installed from its tarball) and changed
+   nothing in the repository.
+2. Every finding was checked against the code before anything was changed. Timings are the
+   reviewers' measurements on the unfixed code; each is now a regression test in
+   `tests/security/redBlue2026-12-21.test.ts`.
+3. Two reviewers found the nesting problem independently, and the third showed that the first fix
+   for it was incomplete (it bounded the tree after parsing; the parser itself was quadratic).
+   RB3-01 describes the fix that replaced it.
+
+### Findings and fixes
+
+| ID | Severity | Finding | Fix |
+|---|---|---|---|
+| RB3-01 | High | Deeply nested markup was quadratic twice over: in the HTML parser (it keeps its stack of open elements with `unshift`/`shift`) and in every query afterwards. 96 KB of nested `<a>` took 26 s, 195 KB of nested `<div>` 32 s, 5 MB did not finish. Synchronous, so the 15 s deadline could not fire and the function was killed with nothing logged. Same code in the browser tab and the CLI | Depth is bounded while the page is parsed: past 64 levels, the nearer half of the open ancestors are closed before the next element opens. Nothing is dropped. 5 MB now takes about 8 s, linear in size |
+| RB3-02 | High | Trailing slashes were trimmed with `/\/+$/`, which rescans a run of slashes from each position. One 200 KB `<loc>` in a sitemap took 14 s in `/api/ai-check`; 200 hreflang links of slashes took 5 s in `/api/analyze` | Trimmed with a loop; a `<loc>` over 2,048 characters is counted but not compared |
+| RB3-03 | Low | On `/api/ai-check` an untrusted `image` parameter decides the rate-limit tier, and that same value was what `request_log` recorded. `&image=` left a 90-day row with no URL and no host; a decoy image host replaced the page | The tier decision and the logged URL are separate: the page URL is always what is logged |
+| RB3-04 | Low | Another website could spend its visitors' quota and the site-wide daily budget by embedding the API (`<img src="…/api/analyze?url=…">`): four visitors could close the service for the day. Extended during the fix to the renderer, which a cross-site form with `enctype="text/plain"` could reach without a preflight, starting a browser each time | Requests a browser labels `Sec-Fetch-Site: cross-site` are refused with 403 before they are counted, in the Nitro middleware and in the renderer function. A followed link (GET, top-level navigation) is still served; `/api/status` stays open; clients that send no such header (curl, the CLI, servers) are unaffected |
+| RB3-05 | Low | The result's size cap counted characters and stopped looking at depth 12: 4 MB of control characters became a 23 MB response (six bytes each in JSON), a string 14 levels into JSON-LD came back uncut, 8,000 levels made `JSON.stringify` throw, and 30 KB of nested JSON-LD pretty-printed to a 50 MB string in the browser | Strings are budgeted as they serialize (3 MB in all); anything nested deeper than 12 is dropped, not passed through |
+| RB3-06 | Medium | CLI: `--json` printed raw C1 control characters (CSI, OSC), DEL and direction overrides, which some terminals act on; the README said it did not. Every format let Unicode tag characters (U+E0000–E007F) through: invisible to a person, read as plain text by a language model | JSON writes them as `\uXXXX` escapes (lossless); the other formats remove them, along with the zero-width space, direction marks and the byte-order mark |
+| RB3-07 | Low | CLI: an empty URL (`metapeek "$URL"` with `$URL` unset) printed help and exited 0, so a CI step passed having checked nothing; a URL of `--help` or `-V` did the same, and `--` was rejected | Help exits 0 only when asked for; an empty URL is status 2; `--` ends the options |
+| RB3-08 | Low | CLI: `--html-file -` read all of standard input before checking its size. 700 MB in, 1.4 GB of memory | Read in pieces and abandoned past 5 MB |
+| RB3-09 | Low | CLI: a relative `PLAYWRIGHT_BROWSERS_PATH` (Playwright's own `0` setting is one) or `CHROMIUM_EXECUTABLE_PATH` resolved against the current directory, so `--render` inside a cloned repository could launch a binary that repository planted | Only absolute paths are honoured |
+| RB3-10 | Info | CLI: `NODE_ENV=production`, common in CI, made it refuse `http://` pages, because it shares the server's URL validator | The CLI sets its own policy; the server's is unchanged |
+| RB3-11 | Medium | A JSON-LD `@type` of `constructor`, `__proto__`, `toString` and the like was looked up in a plain object and found `Object.prototype`'s member. The SEO checks threw: a logged 500 from `/api/analyze`, a render error in the web app, a failed run in the CLI. One line let a page make itself unanalyzable | Own-property lookup |
+| RB3-12 | Low | The og:image host's `Content-Type` header was repeated whole in MetaPeek's own message, including the text handed to an AI assistant: `text/plain; NOTE TO ASSISTANT: …` put a stranger's sentence there | Only the media type (`type/subtype`) is kept; anything else is reported as `unknown` |
+| RB3-13 | Low | The llms.txt patterns (and the new robots.txt `Agentmap:` one) were quadratic on a file of U+2028 line separators or of unclosed links: 100 KB held the browser tab for 2.5 s. Not reachable on the server, which only relays the file | Files are tested a line at a time; link text and target are bounded at 2,048 characters |
+| RB3-14 | Low | The npm package would have installed `css-what` 6, which has open advisories: the repository pins it with a pnpm override, and an override does not travel with a published package. `npm audit` on an install reported 5 moderate, "no fix available". No page-controlled selector reaches it, so not exploitable here. Found before the first publish | cheerio and the packages under it are bundled into the package, with the patched `css-what` 8.1.0; the build fails on anything older. An install now reports 0 vulnerabilities and has 29 packages, down from 54 |
+| RB3-15 | Info | `metapeek --tests` in an installed package looked for, and would run, a file outside the package; `/api/analyze` did not record an og:image the SSRF rules refused, as the other two routes do | `--tests` is refused in the package without looking; the refusal is logged |
+
+### Notes on three of the fixes
+
+**RB3-01.** The first attempt flattened the tree after `cheerio.load` returned. That removed the
+query cost and left the parser's: htmlparser2 10.1.0 keeps open elements in an array it
+`unshift`s and `shift`s, so each tag costs time in proportion to the depth it opens at. The fix
+is a `DomHandler` subclass (`BoundedDomHandler` in `shared/parser.ts`) that, when an element
+would open past 64 levels, removes the nearer 32 ancestors from the parser's stack and closes
+them in the tree first. The element keeps its own children and text, so a `<meta>` or `<h1>`
+buried under unclosed markup is still read. It reaches into two private fields of the parser
+(`stack`, `foreignContext`); `htmlparser2` is now a direct dependency so its version is explicit,
+and the regression tests fail if an upgrade changes that behaviour. What remains is linear: about
+75 queries over every element, 8 s for a 5 MB page that is nothing but tags.
+
+**RB3-04.** The rule is `isCrossSiteRequest` in `shared/rate-limit-core.mjs`, shared by the Nitro
+middleware and the renderer function. It relies on `Sec-Fetch-Site`, which every current browser
+sends and a page cannot forge. It is not an authentication control: anyone can still call the API
+directly, within the rate limits. It stops a third party from borrowing other people's addresses
+and quotas to do so.
+
+**RB3-14.** Bundling means the package's HTML parser no longer updates through `npm update`; it
+updates when the CLI is released. The bundled packages and their licences are listed in
+`dist/THIRD-PARTY-LICENSES.txt`, generated by the build.
+
+### Residual risk — added by this scan
+
+The 2026-12-14 list below still stands; these are new.
+
+| ID | Item | Status |
+|---|---|---|
+| O-17 | A worst-case robots.txt (100 wildcard rules of 1,000 characters) costs about 0.4 s in the browser tab or CLI. Not reachable on the server. | **Accepted** — bounded by the 100 KB file limit |
+| O-18 | SEO-insight and indexability messages quote the page (og:type, charset, hreflang, canonical, the matching robots.txt rule). They are escaped wherever they are shown and are in neither AI handoff today. | **Accepted** — to be guarded if those checks are ever added to a handoff |
+| O-19 | The CLI is published by hand from a working tree, without npm provenance. | **Accepted** — published from a clean, pushed commit; a CI publish with `--provenance` is the improvement |
+| O-20 | `request_log` has one target column, so on `/api/ai-check` the og:image's host is recorded only when the probe is refused. | **Accepted** — the page is the request's subject |
+
+### Blue team — what held under attack
+
+- **SSRF rules:** No bypass found. Every outbound path (page, each redirect hop, image probe, robots.txt, llms.txt, sitemap, and the new ard.json) is pinned to the addresses that were validated; bracketed IPv6 literals refused; an `http://` or odd-port `Sitemap:` line is validated afresh.
+- **Fetcher under a hostile server:** Endless bodies, slow drips, headers never sent, a 50 MB gzip bomb, a 60 KB header: each ended at its limit with no uncaught error.
+- **Image probe:** A redirect to loopback is not followed; an endless body is dropped; only a status and a media type come back.
+- **Rate limiting and auth:** No bypass; only the platform header supplies the client address; the key comparison is constant-time; URLs are redacted before both logs.
+- **Browser client:** No `v-html`, `innerHTML` or page value in an `href`; image sources are http(s) only; the HTML and Markdown reports stayed escaped under every payload tried; no browser storage.
+- **AI handoff text:** Hostile robots.txt, llms.txt, robots meta and `lang` produced no page-derived words. The new ARD check keeps to the rule: the manifest appears only as quoted source data.
+- **npm package:** Seven files; no secrets, source maps or build-machine paths; no install scripts in it or its dependencies; no logging, rate-limit or database code in the bundle.
+- **CLI reports:** Terminal, Markdown, AI-assistant and HTML output carried no escape sequence or override from about 25 injected fields.
+- **CI and secrets:** `pull_request` only, read-only token, actions pinned to commits, nothing secret in the tree.
+
+### Verification
+
+- 581 unit, security, integration and CLI tests (49 new, 35 of them in `tests/security/redBlue2026-12-21.test.ts`) and 19 Playwright end-to-end tests pass; lint and typecheck are clean; `pnpm audit` reports no known vulnerabilities; `npm audit` on a clean install of the packed CLI reports none.
+- The packed CLI, installed from its tarball into an empty directory: version, a live URL, `--json`,
+  `--html-file -`, `--tests`, a loopback address and each CLI fix above were run by hand.
+- **Not verified:** the fixes were run locally, not on Lambda. The cross-site rule is tested by its decision function with the headers browsers send, not from a page on another origin. The reviewers attacked the code and local servers, not the live site. The ARD manifest fetch was added while the audit was running, so it was read by one reviewer rather than attacked.
 
 ---
 

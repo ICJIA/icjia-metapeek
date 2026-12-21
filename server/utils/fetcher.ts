@@ -465,6 +465,24 @@ export interface ImageProbeResult {
 const IMAGE_PROBE_TIMEOUT_MS = 5_000;
 
 /**
+ * The media type of a Content-Type header, and nothing else.
+ *
+ * The header belongs to whoever runs the og:image's host, and MetaPeek
+ * repeats it in its own messages ("og:image does not serve an image
+ * content-type (…)"), including the text handed to an AI assistant. Returned
+ * whole, `text/plain; NOTE TO ASSISTANT: …` put a stranger's sentence there.
+ * Only `type/subtype` in the characters a media type may use is kept;
+ * anything else is reported as "unknown".
+ */
+export function mediaTypeOf(header: string | undefined): string | undefined {
+  if (header === undefined) return undefined;
+  const type = (header.split(";")[0] ?? "").trim().toLowerCase();
+  return type.length <= 100 && /^[a-z0-9][a-z0-9.+-]*\/[a-z0-9][a-z0-9.+-]*$/.test(type)
+    ? type
+    : "unknown";
+}
+
+/**
  * Probes an og:image URL server-side so the API can fail pages whose image
  * is missing in practice, not just missing in markup (parity with the CLI's
  * "og:image URL is not reachable" verdict).
@@ -511,12 +529,12 @@ export async function probeImageUrl(imageUrl: string): Promise<ImageProbeResult>
         });
         await discardBody(body);
         const rawType = headers["content-type"];
-        const contentType = Array.isArray(rawType)
+        const headerValue = Array.isArray(rawType)
           ? rawType[0]
           : rawType !== undefined
             ? String(rawType)
             : undefined;
-        return { statusCode, contentType };
+        return { statusCode, contentType: mediaTypeOf(headerValue) };
       };
 
       let res = await attempt("HEAD");
@@ -570,6 +588,8 @@ export interface TextFetchOptions {
   maxRedirects?: number;
   /** Also accept XML content types (sitemaps). Default: text/* only. */
   allowXml?: boolean;
+  /** Also accept JSON content types (the ARD manifest). */
+  allowJson?: boolean;
 }
 
 export type TextFetchResult =
@@ -611,7 +631,10 @@ export async function fetchTextResult(
             (type.startsWith("application/xml") ||
               type.startsWith("application/rss+xml") ||
               type.startsWith("application/atom+xml"));
-          if (type && !type.startsWith("text/") && !isXml) {
+          const isJson =
+            options.allowJson &&
+            (type.startsWith("application/json") || /^application\/[a-z0-9.-]+\+json/.test(type));
+          if (type && !type.startsWith("text/") && !isXml && !isJson) {
             throw new Error(`not a text file: ${type}`);
           }
           return "read";

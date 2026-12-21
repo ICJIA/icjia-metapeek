@@ -249,6 +249,8 @@ export interface AiCheckResponse {
   ok: boolean;
   robotsTxt: string | null;
   llmsTxt: string | null;
+  /** Raw /.well-known/ard.json, null when the site has none. */
+  ardJson?: string | null;
   sitemap?: SitemapCheckResult | null;
   /**
    * Server-side probe of the page's og:image, when the request named one.

@@ -1,11 +1,16 @@
 #!/usr/bin/env node
 // metapeek — command-line front end to the MetaPeek web app's analysis.
 //
-// This file only starts things: the CLI itself is TypeScript in ./src and
-// calls the same modules the web app and API run (../../shared and
-// ../../server/utils), loaded directly from this repository. Node strips
-// the types as it loads them, so there is no build step and no second copy
-// of the analysis to drift.
+// This file only starts things, in one of two ways.
+//
+// In the repository: the CLI is TypeScript in ./src and calls the same
+// modules the web app and API run (../../shared and ../../server/utils),
+// loaded directly. Node strips the types as it loads them, so there is no
+// build step and no second copy of the analysis to drift.
+//
+// Installed from npm: there is no repository, so the package carries
+// ./dist/main.mjs, built from those same files when it was packed
+// (see build.mjs). No ./src means that is what runs.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -24,49 +29,57 @@ if (major < 22 || (major === 22 && minor < 18)) {
   process.exit(2);
 }
 
-const repo = path.resolve(here, "..", "..");
-if (!fs.existsSync(path.join(repo, "node_modules", "cheerio"))) {
-  console.error("Error: metapeek's dependencies are not installed.");
-  console.error(`  Run:  cd ${repo} && pnpm install`);
-  process.exit(2);
-}
-
-// Loading .ts files prints an ExperimentalWarning on Node 22 and 23. It is
-// expected here, so that one warning is dropped; every other warning stays.
-const emitWarning = process.emitWarning;
-process.emitWarning = function (warning, ...rest) {
-  const type = typeof rest[0] === "string" ? rest[0] : rest[0] && rest[0].type;
-  if (type === "ExperimentalWarning" && /Type Stripping/i.test(String(warning))) return;
-  return emitWarning.call(process, warning, ...rest);
+const run = (cli) =>
+  cli
+    .main(process.argv.slice(2))
+    .then((status) => {
+      process.exitCode = status;
+    });
+const fail = (error) => {
+  console.error(`Error: ${error && error.message ? error.message : error}`);
+  process.exitCode = 2;
 };
 
-// The web app's modules import each other without file extensions
-// ("./types"), which a bundler resolves and Node does not. Retry a failed
-// relative or #shared import with ".ts" — files inside this repository only.
-registerHooks({
-  resolve(specifier, context, nextResolve) {
-    try {
-      return nextResolve(specifier, context);
-    } catch (error) {
-      const local = specifier.startsWith(".") || specifier.startsWith("#shared/");
-      const fromRepo =
-        typeof context.parentURL === "string" &&
-        context.parentURL.startsWith(pathToFileURL(repo + path.sep).href) &&
-        !context.parentURL.includes("/node_modules/");
-      if (local && fromRepo && !/\.(m?js|ts|json)$/.test(specifier)) {
-        return nextResolve(`${specifier}.ts`, context);
-      }
-      throw error;
-    }
-  },
-});
+if (!fs.existsSync(path.join(here, "src", "main.ts"))) {
+  // The npm package.
+  import(pathToFileURL(path.join(here, "dist", "main.mjs")).href).then(run).catch(fail);
+} else {
+  const repo = path.resolve(here, "..", "..");
+  if (!fs.existsSync(path.join(repo, "node_modules", "cheerio"))) {
+    console.error("Error: metapeek's dependencies are not installed.");
+    console.error(`  Run:  cd ${repo} && pnpm install`);
+    process.exit(2);
+  }
 
-import(pathToFileURL(path.join(here, "src", "main.ts")).href)
-  .then((cli) => cli.main(process.argv.slice(2)))
-  .then((status) => {
-    process.exitCode = status;
-  })
-  .catch((error) => {
-    console.error(`Error: ${error && error.message ? error.message : error}`);
-    process.exitCode = 2;
+  // Loading .ts files prints an ExperimentalWarning on Node 22 and 23. It is
+  // expected here, so that one warning is dropped; every other warning stays.
+  const emitWarning = process.emitWarning;
+  process.emitWarning = function (warning, ...rest) {
+    const type = typeof rest[0] === "string" ? rest[0] : rest[0] && rest[0].type;
+    if (type === "ExperimentalWarning" && /Type Stripping/i.test(String(warning))) return;
+    return emitWarning.call(process, warning, ...rest);
+  };
+
+  // The web app's modules import each other without file extensions
+  // ("./types"), which a bundler resolves and Node does not. Retry a failed
+  // relative or #shared import with ".ts" — files inside this repository only.
+  registerHooks({
+    resolve(specifier, context, nextResolve) {
+      try {
+        return nextResolve(specifier, context);
+      } catch (error) {
+        const local = specifier.startsWith(".") || specifier.startsWith("#shared/");
+        const fromRepo =
+          typeof context.parentURL === "string" &&
+          context.parentURL.startsWith(pathToFileURL(repo + path.sep).href) &&
+          !context.parentURL.includes("/node_modules/");
+        if (local && fromRepo && !/\.(m?js|ts|json)$/.test(specifier)) {
+          return nextResolve(`${specifier}.ts`, context);
+        }
+        throw error;
+      }
+    },
   });
+
+  import(pathToFileURL(path.join(here, "src", "main.ts")).href).then(run).catch(fail);
+}

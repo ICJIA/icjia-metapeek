@@ -8,6 +8,29 @@ and the CLI follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [3.2.0] - 2026-12-21
+
+### Added
+
+- **Published to npm as `@icjia/metapeek-cli`.** `npm install -g @icjia/metapeek-cli`, or `npx @icjia/metapeek-cli example.com`. The package is this repository's code, bundled by `build.mjs` when it is published; the launcher runs the bundle when there is no `src/` beside it and the TypeScript in place when there is. `--tests` needs a checkout.
+- **ARD manifest check.** AI readiness has a tenth check, `ard-manifest`, for `/.well-known/ard.json`. Status `na` when the site has none; it never changes the verdict for such a site. See the web app's 0.28.0.
+- **`--` ends the options.** In a script, write `metapeek --json -- "$URL"` so that a URL you do not control cannot be read as an option.
+
+### Security
+
+From the 2026-12-21 audit ([SECURITY-AUDIT.md](../../SECURITY-AUDIT.md#scan--2026-12-21--full-red-team--blue-team-audit-0280)), all found before the first publish:
+
+- **`--json` no longer prints raw control characters.** C1 controls, DEL and direction overrides are written as `\uXXXX` escapes; a JSON parser returns the same strings as before.
+- **Invisible characters are removed from the other formats:** Unicode tag characters (U+E0000–E007F), the zero-width space, direction marks, line and paragraph separators and the byte-order mark. Zero-width joiners are kept.
+- **An empty URL is exit status 2**, not help with status 0. Help exits 0 only when `-h` or `--help` was typed.
+- **Standard input is limited to 5 MB while it is read**, not after.
+- **`CHROMIUM_EXECUTABLE_PATH` and `PLAYWRIGHT_BROWSERS_PATH` must be absolute**; a relative value is ignored.
+- **`NODE_ENV=production` no longer makes the CLI refuse `http://` pages.**
+- **The HTML parser is bundled into the package**, with `css-what` 8.1.0. Installed as a dependency, npm resolved `css-what` 6, which has open advisories. `cheerio` is therefore no longer in `dependencies`; the bundled packages' licences are in `dist/THIRD-PARTY-LICENSES.txt`.
+- Shared with the web app: deeply nested markup, slash runs in URLs, a JSON-LD `@type` naming a built-in, and llms.txt files of line separators no longer stall or crash a run.
+
+---
+
 ## [3.1.1] - 2026-12-21
 
 ### Changed

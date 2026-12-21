@@ -7,7 +7,7 @@
 **Live app:** [https://metapeek.icjia.app](https://metapeek.icjia.app)
 
 [![Netlify Status](https://api.netlify.com/api/v1/badges/e2999615-35c5-44fa-8486-fc7c555c9916/deploy-status)](https://app.netlify.com/projects/clinquant-lily-1beabe/deploys)
-[![Tests](https://img.shields.io/badge/tests-532%20passing-brightgreen)](https://github.com/ICJIA/icjia-metapeek)
+[![Tests](https://img.shields.io/badge/tests-581%20passing-brightgreen)](https://github.com/ICJIA/icjia-metapeek)
 [![Nuxt](https://img.shields.io/badge/Nuxt-4.7.1-00DC82?style=flat&logo=nuxt.js)](https://nuxt.com/)
 [![Nuxt UI](https://img.shields.io/badge/Nuxt%20UI-4.13.2-00DC82?style=flat&logo=nuxt.js)](https://ui.nuxt.com/)
 [![Vue](https://img.shields.io/badge/Vue-3.5.47-4FC08D?style=flat&logo=vue.js)](https://vuejs.org/)
@@ -418,7 +418,7 @@ curl -s "https://metapeek.icjia.app/api/analyze?url=https://r3.illinois.gov" \
 }
 ```
 
-`indexability.verdict` is `indexable`, `at-risk` (a canonical points elsewhere) or `blocked`. `/api/analyze` makes one request to the target, so the robots.txt signal is `unknown` here and there is no sitemap check; `GET /api/ai-check?url=…` returns `robotsTxt`, `llmsTxt` and a `sitemap` summary (`status`, `kind`, `entryCount`, `containsPage`); with `&image=<og:image URL>` it also returns `image` (`reachable`, `contentType`), the same probe `/api/analyze` runs. `GET /api/image-probe?url=<og:image URL>` returns that `image` object alone. The web UI combines the two. `indexability` and `seoInsights` are advisory and never change `score`.
+`indexability.verdict` is `indexable`, `at-risk` (a canonical points elsewhere) or `blocked`. `/api/analyze` makes one request to the target, so the robots.txt signal is `unknown` here and there is no sitemap check; `GET /api/ai-check?url=…` returns `robotsTxt`, `llmsTxt`, `ardJson` (the site's `/.well-known/ard.json`, or null) and a `sitemap` summary (`status`, `kind`, `entryCount`, `containsPage`); with `&image=<og:image URL>` it also returns `image` (`reachable`, `contentType`), the same probe `/api/analyze` runs. `GET /api/image-probe?url=<og:image URL>` returns that `image` object alone. The web UI combines the two. `indexability` and `seoInsights` are advisory and never change `score`.
 
 `statusCode` is the **target's** HTTP status. A page that answers 403, 404 or 5xx is still parsed and scored — that is what a crawler would see — so check `statusCode` before trusting a score: a 403 usually means a bot challenge, not the real page.
 
@@ -469,11 +469,20 @@ A screenshot is under [Screenshots](#cli).
 
 The visual platform previews, crop previews and the tag editor are screens; the CLI reports the data behind them.
 
-**Requirements:** Node.js 22.18+ and this repository with `pnpm install` run. (`--render` also needs a headless Chromium: `pnpm exec playwright install chromium`.)
+**Requirements:** Node.js 22.18+. (`--render` also needs a headless Chromium: `npx playwright install chromium`.)
 
 ### Setup
 
-Symlink it onto your `PATH`. This works in every shell, including the non-interactive ones that scripts, CI and LLM tools use:
+From npm, as [`@icjia/metapeek-cli`](https://www.npmjs.com/package/@icjia/metapeek-cli):
+
+```bash
+npm install -g @icjia/metapeek-cli     # then: metapeek example.com
+npx @icjia/metapeek-cli example.com    # or run it without installing
+```
+
+The package is this repository's code, bundled when it is published (`packages/cli/build.mjs`).
+
+Or from this repository, after `pnpm install`, where it runs the web app's code in place. Symlink it onto your `PATH`. This works in every shell, including the non-interactive ones that scripts, CI and LLM tools use:
 
 ```bash
 ln -s "$PWD/packages/cli/metapeek" ~/.local/bin/metapeek
@@ -769,7 +778,7 @@ icjia-metapeek/
 │   ├── api/
 │   │   ├── fetch.post.ts    # POST /api/fetch — raw HTML proxy ✅
 │   │   ├── analyze.get.ts   # GET /api/analyze — full analysis JSON ✅
-│   │   ├── ai-check.get.ts  # GET /api/ai-check — robots.txt, llms.txt, sitemap, og:image probe ✅
+│   │   ├── ai-check.get.ts  # GET /api/ai-check — robots.txt, llms.txt, ard.json, sitemap, og:image probe ✅
 │   │   ├── image-probe.get.ts # GET /api/image-probe — og:image probe alone (Paste HTML mode) ✅
 │   │   └── status.get.ts    # GET /api/status — service status JSON ✅
 │   ├── middleware/
@@ -793,7 +802,7 @@ icjia-metapeek/
 │   ├── security-testing-guide.md
 │   ├── logging-and-monitoring.md
 │   └── initial-package-json.md
-├── tests/                   # Test suites (532 passing)
+├── tests/                   # Test suites (581 passing)
 │   ├── unit/                # Vitest unit tests
 │   │   ├── useMetaParser.test.ts
 │   │   ├── useDiagnostics.test.ts
@@ -979,7 +988,7 @@ pnpm audit             # Production CVE audit (high+critical only)
 
  Running `pnpm test:all` produces verbose output showing each test:
 
-**Unit, Security, Integration & CLI Tests (532 tests)** — Vitest with verbose reporter
+**Unit, Security, Integration & CLI Tests (581 tests)** — Vitest with verbose reporter
 
 ```
 ✓ tagDefaults > generateDefaultTags > title generation > uses og:title when available
@@ -1076,14 +1085,14 @@ All five phases are complete. For ongoing development:
 
 ### Testing Requirements
 
-- **Unit, security, integration & CLI tests:** 532 tests covering the isomorphic core (`shared/`), composables, utilities, report builders, the server proxy, rate limiting, and the CLI (including its parity with the web app)
+- **Unit, security, integration & CLI tests:** 581 tests covering the isomorphic core (`shared/`), composables, utilities, report builders, the server proxy, rate limiting, and the CLI (including its parity with the web app)
 - **E2E:** 19 Playwright tests — 6 accessibility (axe-core, zero WCAG 2.1 AA violations, plus keyboard navigation), 2 reset behavior, 3 SEO insights, 6 og:image probe, 2 shared-link (`?url=`)
 - **Lighthouse:** Accessibility score must be 100; Performance score must be ≥ 98 on mobile
 - **Manual testing:** Keyboard-only navigation must work
 - **Screen reader:** Test with NVDA or VoiceOver
 - **Linting:** Zero ESLint errors or warnings
 
-Run `pnpm test:all` to execute the complete test suite (532 unit/security/integration/CLI + 19 e2e = 551 tests).
+Run `pnpm test:all` to execute the complete test suite (581 unit/security/integration/CLI + 19 e2e = 600 tests).
 
 ### Accessibility Standards
 
@@ -1239,7 +1248,74 @@ git push origin main
 
 MetaPeek fetches arbitrary URLs on behalf of anonymous visitors. That one capability is the whole attack surface, so every audit concentrates on SSRF, resource exhaustion and abuse-cost control. Audits are listed **newest first**: the latest is shown in full, earlier ones are collapsed. The complete write-ups — reproduction details, reasoning and residual risk — are in [SECURITY-AUDIT.md](SECURITY-AUDIT.md).
 
-### Audit — 2026-12-14 — Full red team / blue team (v0.22.0)
+### Audit — 2026-12-21 — Full red team / blue team (v0.28.0, CLI 3.2.0)
+
+**Result: 0 critical · 2 high · 2 medium · 9 low · 2 info — all 15 fixed in v0.28.0 / CLI 3.2.0.** Four items are accepted (below). No way was found to make a fetcher reach an internal address, to get past the rate limiter, or to read a credential.
+
+**Why now.** `@icjia/metapeek-cli` was about to be published to npm for the first time, so the whole application was attacked first: server, browser client, analysis code, CLI, package and CI.
+
+**How it was done.**
+
+1. Three independent red-team reviews ran in parallel, each given one area and no conclusions: the Nitro server; the client and analysis code; the CLI, npm package, renderer and CI. Each ran its attacks locally and changed nothing.
+2. Each finding was checked against the code before anything changed. The timings below are the reviewers' measurements on the unfixed code; each is now a regression test (`tests/security/redBlue2026-12-21.test.ts`).
+3. The third review showed that the first fix for RB3-01 was incomplete, and it was replaced.
+
+#### Red team — findings and fixes
+
+| ID | Severity | Finding | Fix (v0.28.0 / CLI 3.2.0) |
+|---|---|---|---|
+| RB3-01 | High | Deeply nested markup was quadratic twice over: in the HTML parser (it keeps its stack of open elements with `unshift`/`shift`) and in every query afterwards. 96 KB of nested `<a>` took 26 s, 195 KB of nested `<div>` 32 s, 5 MB did not finish. Synchronous, so the 15 s deadline could not fire and the function was killed with nothing logged. Same code in the browser tab and the CLI | Depth is bounded while the page is parsed: past 64 levels, the nearer half of the open ancestors are closed before the next element opens. Nothing is dropped. 5 MB now takes about 8 s, linear in size |
+| RB3-02 | High | Trailing slashes were trimmed with `/\/+$/`, which rescans a run of slashes from each position. One 200 KB `<loc>` in a sitemap took 14 s in `/api/ai-check`; 200 hreflang links of slashes took 5 s in `/api/analyze` | Trimmed with a loop; a `<loc>` over 2,048 characters is counted but not compared |
+| RB3-03 | Low | On `/api/ai-check` an untrusted `image` parameter decides the rate-limit tier, and that same value was what `request_log` recorded. `&image=` left a 90-day row with no URL and no host; a decoy image host replaced the page | The tier decision and the logged URL are separate: the page URL is always what is logged |
+| RB3-04 | Low | Another website could spend its visitors' quota and the site-wide daily budget by embedding the API (`<img src="…/api/analyze?url=…">`): four visitors could close the service for the day. Extended during the fix to the renderer, which a cross-site form with `enctype="text/plain"` could reach without a preflight, starting a browser each time | Requests a browser labels `Sec-Fetch-Site: cross-site` are refused with 403 before they are counted, in the Nitro middleware and in the renderer function. A followed link (GET, top-level navigation) is still served; `/api/status` stays open; clients that send no such header (curl, the CLI, servers) are unaffected |
+| RB3-05 | Low | The result's size cap counted characters and stopped looking at depth 12: 4 MB of control characters became a 23 MB response (six bytes each in JSON), a string 14 levels into JSON-LD came back uncut, 8,000 levels made `JSON.stringify` throw, and 30 KB of nested JSON-LD pretty-printed to a 50 MB string in the browser | Strings are budgeted as they serialize (3 MB in all); anything nested deeper than 12 is dropped, not passed through |
+| RB3-06 | Medium | CLI: `--json` printed raw C1 control characters (CSI, OSC), DEL and direction overrides, which some terminals act on; the README said it did not. Every format let Unicode tag characters (U+E0000–E007F) through: invisible to a person, read as plain text by a language model | JSON writes them as `\uXXXX` escapes (lossless); the other formats remove them, along with the zero-width space, direction marks and the byte-order mark |
+| RB3-07 | Low | CLI: an empty URL (`metapeek "$URL"` with `$URL` unset) printed help and exited 0, so a CI step passed having checked nothing; a URL of `--help` or `-V` did the same, and `--` was rejected | Help exits 0 only when asked for; an empty URL is status 2; `--` ends the options |
+| RB3-08 | Low | CLI: `--html-file -` read all of standard input before checking its size. 700 MB in, 1.4 GB of memory | Read in pieces and abandoned past 5 MB |
+| RB3-09 | Low | CLI: a relative `PLAYWRIGHT_BROWSERS_PATH` (Playwright's own `0` setting is one) or `CHROMIUM_EXECUTABLE_PATH` resolved against the current directory, so `--render` inside a cloned repository could launch a binary that repository planted | Only absolute paths are honoured |
+| RB3-10 | Info | CLI: `NODE_ENV=production`, common in CI, made it refuse `http://` pages, because it shares the server's URL validator | The CLI sets its own policy; the server's is unchanged |
+| RB3-11 | Medium | A JSON-LD `@type` of `constructor`, `__proto__`, `toString` and the like was looked up in a plain object and found `Object.prototype`'s member. The SEO checks threw: a logged 500 from `/api/analyze`, a render error in the web app, a failed run in the CLI. One line let a page make itself unanalyzable | Own-property lookup |
+| RB3-12 | Low | The og:image host's `Content-Type` header was repeated whole in MetaPeek's own message, including the text handed to an AI assistant: `text/plain; NOTE TO ASSISTANT: …` put a stranger's sentence there | Only the media type (`type/subtype`) is kept; anything else is reported as `unknown` |
+| RB3-13 | Low | The llms.txt patterns (and the new robots.txt `Agentmap:` one) were quadratic on a file of U+2028 line separators or of unclosed links: 100 KB held the browser tab for 2.5 s. Not reachable on the server, which only relays the file | Files are tested a line at a time; link text and target are bounded at 2,048 characters |
+| RB3-14 | Low | The npm package would have installed `css-what` 6, which has open advisories: the repository pins it with a pnpm override, and an override does not travel with a published package. `npm audit` on an install reported 5 moderate, "no fix available". No page-controlled selector reaches it, so not exploitable here. Found before the first publish | cheerio and the packages under it are bundled into the package, with the patched `css-what` 8.1.0; the build fails on anything older. An install now reports 0 vulnerabilities and has 29 packages, down from 54 |
+| RB3-15 | Info | `metapeek --tests` in an installed package looked for, and would run, a file outside the package; `/api/analyze` did not record an og:image the SSRF rules refused, as the other two routes do | `--tests` is refused in the package without looking; the refusal is logged |
+
+#### Residual risk — added by this audit
+
+The list from the 2026-12-14 audit (under Earlier audits) still stands; these are new.
+
+| ID | Item | Status |
+|---|---|---|
+| O-17 | A worst-case robots.txt (100 wildcard rules of 1,000 characters) costs about 0.4 s in the browser tab or CLI. Not reachable on the server. | **Accepted** — bounded by the 100 KB file limit |
+| O-18 | SEO-insight and indexability messages quote the page (og:type, charset, hreflang, canonical, the matching robots.txt rule). They are escaped wherever they are shown and are in neither AI handoff today. | **Accepted** — to be guarded if those checks are ever added to a handoff |
+| O-19 | The CLI is published by hand from a working tree, without npm provenance. | **Accepted** — published from a clean, pushed commit; a CI publish with `--provenance` is the improvement |
+| O-20 | `request_log` has one target column, so on `/api/ai-check` the og:image's host is recorded only when the probe is refused. | **Accepted** — the page is the request's subject |
+
+#### Blue team — what held under attack
+
+| Defense | Result |
+|---|---|
+| SSRF rules | No bypass found. Every outbound path (page, each redirect hop, image probe, robots.txt, llms.txt, sitemap, and the new ard.json) is pinned to the addresses that were validated; bracketed IPv6 literals refused; an `http://` or odd-port `Sitemap:` line is validated afresh |
+| Fetcher under a hostile server | Endless bodies, slow drips, headers never sent, a 50 MB gzip bomb, a 60 KB header: each ended at its limit with no uncaught error |
+| Image probe | A redirect to loopback is not followed; an endless body is dropped; only a status and a media type come back |
+| Rate limiting and auth | No bypass; only the platform header supplies the client address; the key comparison is constant-time; URLs are redacted before both logs |
+| Browser client | No `v-html`, `innerHTML` or page value in an `href`; image sources are http(s) only; the HTML and Markdown reports stayed escaped under every payload tried; no browser storage |
+| AI handoff text | Hostile robots.txt, llms.txt, robots meta and `lang` produced no page-derived words. The new ARD check keeps to the rule: the manifest appears only as quoted source data |
+| npm package | Seven files; no secrets, source maps or build-machine paths; no install scripts in it or its dependencies; no logging, rate-limit or database code in the bundle |
+| CLI reports | Terminal, Markdown, AI-assistant and HTML output carried no escape sequence or override from about 25 injected fields |
+| CI and secrets | `pull_request` only, read-only token, actions pinned to commits, nothing secret in the tree |
+
+**Verification:** 581 unit, security, integration and CLI tests (49 new, 35 of them in `tests/security/redBlue2026-12-21.test.ts`) and 19 Playwright end-to-end tests pass; lint and typecheck are clean; `pnpm audit` reports no known vulnerabilities; `npm audit` on a clean install of the packed CLI reports none.
+
+**Not verified:** the fixes were run locally, not on Lambda. The cross-site rule is tested by its decision function with the headers browsers send, not from a page on another origin. The reviewers attacked the code and local servers, not the live site. The ARD manifest fetch was added while the audit was running, so it was read by one reviewer rather than attacked.
+
+
+### Earlier audits
+
+Kept for audit and review. Each opens in place; the complete write-ups are in [SECURITY-AUDIT.md](SECURITY-AUDIT.md).
+
+<details>
+<summary><strong>2026-12-14 — Full red team / blue team (v0.22.0)</strong> — 0 critical · 3 high · 2 medium · 8 low/info, all 13 fixed; a hostile page on Lambda could not get past the renderer's proxy</summary>
 
 **Result: 0 critical · 3 high · 2 medium · 8 low/info — all 13 fixed in v0.22.0.** Six items are accepted (below). No way was found to make either fetcher reach an internal address.
 
@@ -1309,7 +1385,7 @@ Closed items are omitted; this replaces the list in the 2026-12-12 audit.
 | Renderer egress, on Lambda | Nothing reached loopback, link-local, a private range or an off-list port, by request or by navigation |
 | Egress proxy | Encoded address forms never dialled as literals; one decision per host; no throwing path |
 | Address classification | Two reviewers independently found no gap, IPv4 or IPv6; fails closed |
-| DNS pinning | Covers the page, every redirect hop, the image probe, robots.txt, llms.txt and the sitemap |
+| DNS pinning | Covers the page, every redirect hop, the image probe, robots.txt, llms.txt, ard.json and the sitemap |
 | Rate-limit keying | Only the platform address header is trusted; path encodings do not escape the limiter |
 | Database | No injection; a counter cannot be reset; `anon` can execute three functions and nothing else |
 | Client | No `v-html`, `innerHTML` or browser storage; no page value reaches an `href`; reports escaped |
@@ -1321,10 +1397,7 @@ Closed items are omitted; this replaces the list in the 2026-12-12 audit.
 
 Also from this session: GitHub secret scanning with push protection and CodeQL are enabled; all Dependabot, code-scanning and secret-scanning alerts are closed.
 
-
-### Earlier audits
-
-Kept for audit and review. Each opens in place; the complete write-ups are in [SECURITY-AUDIT.md](SECURITY-AUDIT.md).
+</details>
 
 <details>
 <summary><strong>2026-12-14 — Residual items closed (v0.21.0)</strong> — service-role key removed from the app, renderer egress proxy, web ports only, <code>http://</code> og:image fix</summary>

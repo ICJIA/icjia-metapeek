@@ -53,6 +53,9 @@ importers:
       cheerio:
         specifier: ^1.2.0
         version: 1.2.0
+      htmlparser2:
+        specifier: ^10.1.0
+        version: 10.1.0
       nuxt:
         specifier: ^4.7.1
         version: 4.7.1(506f914b06e5d914b96b9737b90a2b57)
@@ -109,7 +112,24 @@ importers:
         specifier: ^3.4.1
         version: 3.4.1(typescript@6.0.3)
 
-  packages/cli: {}
+  packages/cli:
+    dependencies:
+      '@sparticuz/chromium-min':
+        specifier: ^158.0.1
+        version: 158.0.1
+      h3:
+        specifier: ^2.1.1
+        version: 2.1.1(crossws@0.4.17(srvx@1.0.10))
+      puppeteer-core:
+        specifier: ^26.1.0
+        version: 26.1.0(yauzl@2.10.0)
+      undici:
+        specifier: ^8.14.1
+        version: 8.14.1
+    devDependencies:
+      esbuild:
+        specifier: ^0.28.2
+        version: 0.28.2
 
 packages:
 

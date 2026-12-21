@@ -134,6 +134,19 @@ export default defineEventHandler(async (event) => {
     }
     if (ogImage) {
       const probe = await probeImageUrl(ogImage);
+      // The page chose this URL. One the SSRF rules refused is recorded, as
+      // /api/ai-check and /api/image-probe record theirs.
+      if (probe.blockedReason) {
+        await logBlocked({
+          requestId,
+          url: ogImage,
+          path: "/api/analyze",
+          reason: `${probe.blockedReason} (og:image probe)`,
+          statusCode: 200,
+          ip: clientIp,
+          userAgent,
+        });
+      }
       if (probe.reachable !== undefined) {
         imageAnalysis = {
           width: 0,

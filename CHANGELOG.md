@@ -15,6 +15,7 @@ finding, why it mattered in this codebase, and what was done about it — in
 
 | Date | Scan | Result |
 |------|------|--------|
+| **2026-12-21** | [Full red team / blue team audit](SECURITY-AUDIT.md#scan--2026-12-21--full-red-team--blue-team-audit-0280) | 0 critical, 2 high, 2 medium, 9 low, 2 info — **15 fixed in 0.28.0 / CLI 3.2.0**, 4 accepted. Run before the CLI's first npm release. No SSRF, rate-limit or credential bypass |
 | **2026-12-14** | [Full red team / blue team audit](SECURITY-AUDIT.md#scan--2026-12-14--full-red-team--blue-team-audit-0220) | 0 critical, 3 high, 2 medium, 8 low/info — **13 fixed in 0.22.0**, 6 accepted. A hostile page rendered on Lambda could not get past the egress proxy |
 | **2026-12-14** | [Residual items closed](SECURITY-AUDIT.md#scan--2026-12-14--residual-items-closed-0210) | O-1, O-2, O-6 and O-9 closed, two new findings fixed (any-port connections; `http://` og:image misreported as unreachable). The app no longer needs the service-role key; the SPA renderer reaches the network only through a validating egress proxy. Shipped in 0.21.0 |
 | **2026-12-12** | [Full red team / blue team audit](SECURITY-AUDIT.md#scan--2026-12-12--full-red-team--blue-team-audit-0190) | 0 critical, 4 high, 5 medium, 12 low/info — **21 fixed in 0.19.0**; 10 residual items open or accepted. Chromium 143 → 158; audit drift (4 critical / 74 high) cleared and the disabled CI watchdog re-enabled; rate limiter no longer fails open on a NUL byte; hostile-HTML CPU and memory blowups removed |
@@ -26,8 +27,8 @@ finding, why it mattered in this codebase, and what was done about it — in
 ### Current status
 
 - `pnpm audit --prod --audit-level high` → **exits clean**
-- `pnpm audit` (all severities, production and development) → **no known vulnerabilities** as of 0.22.0; nothing is on an ignore list
-- **459** unit, security, and integration tests pass (plus 11 Playwright e2e)
+- `pnpm audit` (all severities, production and development) → **no known vulnerabilities** as of 0.28.0; nothing is on an ignore list
+- **581** unit, security, integration and CLI tests pass (plus 19 Playwright e2e)
 - Production build succeeds with the Nitro netlify preset, prerender included
 - Re-checked automatically: `.github/workflows/audit.yml`, weekly and on every dependency change
 
@@ -50,6 +51,34 @@ A full axe-core (WCAG 2.1 AA) accessibility audit was performed on 2026-03-26 us
 **Tests:** 5 Playwright tests (3 axe-core scans + 2 keyboard navigation) — all passing with 0 violations.
 
 ---
+
+## [0.28.0] - 2026-12-21
+
+### Added
+
+- **ARD manifest check.** A tenth AI readiness check reads `/.well-known/ard.json` (Agentic Resource Discovery, the manifest Lighthouse's Agentic Browsing category audits as `ard-schema`). A site without one is "not applicable", as in Lighthouse, and the verdict is unaffected. A site that publishes one is held to it: a manifest that is not JSON, is not an object, or has no `entries` array is a warning that says what to add, as is a robots.txt `Agentmap:` line with no manifest behind it. Entries are counted, not validated; Lighthouse does the full schema check. `/api/ai-check` returns the file as `ardJson`.
+
+### Security
+
+Full red team / blue team audit of the whole application: 0 critical, 2 high, 2 medium, 9 low, 2 info, all 15 fixed. Write-up in [SECURITY-AUDIT.md](SECURITY-AUDIT.md#scan--2026-12-21--full-red-team--blue-team-audit-0280). In the web app:
+
+- **RB3-01 (high).** Deeply nested markup made the HTML parser and every query after it quadratic: 96 KB took 26 s, and the request was killed unlogged. Depth is now bounded while the page is parsed; nothing is dropped.
+- **RB3-02 (high).** A run of slashes in a sitemap `<loc>` or an hreflang link took up to 14 s to compare. Linear now.
+- **RB3-04.** Requests another website causes a visitor's browser to make (`Sec-Fetch-Site: cross-site`) are refused with 403 before they are counted, on the API and the renderer. A followed link still works; so do curl, the CLI and other servers.
+- **RB3-03.** `request_log` always records the page URL; an `image` parameter can no longer blank or replace it.
+- **RB3-05.** The result's size is budgeted as it will be serialized, and JSON-LD nested deeper than 12 levels is dropped rather than passed through uncut.
+- **RB3-11.** A JSON-LD `@type` of `constructor` or `__proto__` no longer crashes the SEO checks.
+- **RB3-12.** Only the media type of the og:image's `Content-Type` is kept, so the header cannot carry a sentence into the AI-assistant text.
+- **RB3-13.** llms.txt and robots.txt are tested a line at a time; a 100 KB file of line separators held the tab for 2.5 s.
+- `/api/analyze` records an og:image the SSRF rules refused, as the other routes do.
+
+### Changed
+
+- `htmlparser2` is a direct dependency (it was already installed through cheerio), because the parser's depth limit builds on it.
+
+### Tests
+
+- `tests/security/redBlue2026-12-21.test.ts` (35), `tests/unit/aiReadinessArd.test.ts` (9), `tests/cli/package.test.ts` (5). 581 unit tests and 19 end-to-end tests pass.
 
 ## [0.27.1] - 2026-12-21
 

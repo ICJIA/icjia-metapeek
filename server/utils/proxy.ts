@@ -53,6 +53,17 @@ const BLOCKED_HOSTNAMES = new Set([
   "169.254.169.254", // AWS/Azure metadata endpoint
 ]);
 
+let httpTargetsAllowed = false;
+
+/**
+ * Lets http:// targets through whatever NODE_ENV says. For the CLI: it runs
+ * on the user's own machine, where NODE_ENV belongs to their shell or CI job
+ * and is no statement about MetaPeek. The server never calls this.
+ */
+export function allowHttpTargets(): void {
+  httpTargetsAllowed = true;
+}
+
 /**
  * Validates a URL for security before fetching. Protects against SSRF attacks.
  *
@@ -108,7 +119,7 @@ export async function validateUrl(
   }
 
   // Protocol whitelist - HTTPS only in production, allow HTTP in dev
-  const allowedProtocols = options.allowHttp
+  const allowedProtocols = options.allowHttp || httpTargetsAllowed
     ? ["https:", "http:"]
     : process.env.NODE_ENV === "production"
       ? ["https:"]
@@ -119,7 +130,7 @@ export async function validateUrl(
   if (!allowedProtocols.includes(parsed.protocol)) {
     return {
       ok: false,
-      reason: `Protocol not allowed: ${parsed.protocol}. ${process.env.NODE_ENV === "production" ? "Only HTTPS is permitted in production." : "Only HTTP and HTTPS are permitted."}`,
+      reason: `Protocol not allowed: ${parsed.protocol}. ${allowedProtocols.includes("http:") ? "Only HTTP and HTTPS are permitted." : "Only HTTPS is permitted in production."}`,
     };
   }
 

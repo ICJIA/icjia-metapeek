@@ -24,6 +24,7 @@ import {
 } from "h3";
 import type { H3Event } from "h3";
 import {
+  isCrossSiteRequest,
   checkRateLimit,
   createMemoryStore,
   resolveTier,
@@ -38,6 +39,12 @@ export interface RateLimitInput {
   method: string;
   authHeader?: string;
   targetUrl?: string;
+  /** The page URL to record in request_log, when it is not the tier target. */
+  logTargetUrl?: string;
+  /** Sec-Fetch-Site / -Mode / -Dest, as the browser sent them. */
+  fetchSite?: string;
+  fetchMode?: string;
+  fetchDest?: string;
   ip?: string;
   userAgent?: string;
 }
@@ -55,7 +62,7 @@ export type RateLimitDecision =
   | { action: "pass" }
   | {
       action: "reject";
-      statusCode: 429 | 503;
+      statusCode: 403 | 429 | 503;
       retryAfter: number;
       message: string;
     };
@@ -93,6 +100,26 @@ export async function decideRateLimit(
     if (token && safeEqual(token, apiKey)) return { action: "pass" };
   }
 
+  // Another website must not spend a visitor's quota: four visitors of a
+  // page that embeds these routes could close the service for the day. Such
+  // a request is refused before it is counted or logged. See
+  // isCrossSiteRequest for what is and is not refused.
+  if (
+    isCrossSiteRequest({
+      method: input.method,
+      site: input.fetchSite,
+      mode: input.fetchMode,
+      dest: input.fetchDest,
+    })
+  ) {
+    return {
+      action: "reject",
+      statusCode: 403,
+      retryAfter: 0,
+      message: "Cross-site requests to this API are not allowed.",
+    };
+  }
+
   const scope = input.path.startsWith("/api/fetch-spa") ? "spa" : "api";
 
   const verdict = await checkRateLimit({
@@ -104,7 +131,7 @@ export async function decideRateLimit(
     memoryStore: deps.memoryStore,
     fetchImpl: deps.fetchImpl,
     log: deps.log,
-    logMeta: { path: input.path, userAgent: input.userAgent },
+    logMeta: { path: input.path, userAgent: input.userAgent, targetUrl: input.logTargetUrl },
   });
 
   if (verdict.allowed) return { action: "pass" };
@@ -181,6 +208,13 @@ async function extractTargetUrl(event: H3Event): Promise<string | undefined> {
   }
 }
 
+/** The `url` query parameter of a GET/HEAD request: the page being analyzed. */
+function pageUrlOf(event: H3Event): string | undefined {
+  if (event.method !== "GET" && event.method !== "HEAD") return undefined;
+  const url = getQuery(event).url;
+  return typeof url === "string" ? url : undefined;
+}
+
 export default defineEventHandler(async (event) => {
   if (!event.path.startsWith("/api/")) return;
 
@@ -190,6 +224,10 @@ export default defineEventHandler(async (event) => {
       method: event.method,
       authHeader: getHeader(event, "authorization"),
       targetUrl: await extractTargetUrl(event),
+      logTargetUrl: pageUrlOf(event),
+      fetchSite: getHeader(event, "sec-fetch-site"),
+      fetchMode: getHeader(event, "sec-fetch-mode"),
+      fetchDest: getHeader(event, "sec-fetch-dest"),
       ip: getClientIp(event),
       userAgent: getUserAgent(event),
     },
@@ -202,11 +240,17 @@ export default defineEventHandler(async (event) => {
   );
 
   if (decision.action === "reject") {
-    setResponseHeader(event, "Retry-After", String(decision.retryAfter));
+    if (decision.statusCode !== 403) {
+      setResponseHeader(event, "Retry-After", String(decision.retryAfter));
+    }
     throw createError({
       statusCode: decision.statusCode,
       statusMessage:
-        decision.statusCode === 429 ? "Too Many Requests" : "Service Unavailable",
+        decision.statusCode === 403
+          ? "Forbidden"
+          : decision.statusCode === 429
+            ? "Too Many Requests"
+            : "Service Unavailable",
       message: decision.message,
       data: { ok: false, error: decision.message, retryAfter: decision.retryAfter },
     });

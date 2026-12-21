@@ -252,6 +252,30 @@ export function createSupabaseStore({ url, secretKey, timeoutMs = 2000, fetchImp
 }
 
 /**
+ * True for a request another website caused a visitor's browser to make.
+ *
+ * The analysis routes need no credentials, so any page could embed
+ * `<img src=".../api/analyze?url=…">`, or auto-submit a form to the renderer,
+ * and have each of its visitors make requests counted against that visitor's
+ * address and the site-wide daily budget. A browser labels such a request
+ * `Sec-Fetch-Site: cross-site`. One exception: a GET that is a top-level
+ * navigation (a link someone followed) is served. curl, the CLI and other
+ * servers send no such header and are never refused.
+ *
+ * @param {{ method?: string, site?: string | null, mode?: string | null, dest?: string | null }} request
+ * @returns {boolean}
+ */
+export function isCrossSiteRequest({ method, site, mode, dest }) {
+  if (typeof site !== "string" || site.trim().toLowerCase() !== "cross-site") return false;
+  const verb = String(method ?? "GET").toUpperCase();
+  const followedLink =
+    (verb === "GET" || verb === "HEAD") &&
+    String(mode ?? "").trim().toLowerCase() === "navigate" &&
+    String(dest ?? "").trim().toLowerCase() === "document";
+  return !followedLink;
+}
+
+/**
  * Orchestrates one rate-limit decision: resolve tier from the target URL,
  * build the bucket checks, ask Supabase, fall back to memory on any store
  * error or when credentials are absent.
@@ -269,7 +293,7 @@ export function createSupabaseStore({ url, secretKey, timeoutMs = 2000, fetchImp
  *   memoryStore: ReturnType<typeof createMemoryStore>,
  *   fetchImpl?: typeof fetch,
  *   log?: (entry: Record<string, unknown>) => void,
- *   logMeta?: { path?: string, userAgent?: string },
+ *   logMeta?: { path?: string, userAgent?: string, targetUrl?: string },
  * }} args
  * @returns {Promise<SourcedVerdict>}
  */
@@ -282,6 +306,14 @@ export async function checkRateLimit({ ip, targetUrl: rawTargetUrl, config, scop
       ? rawTargetUrl
       : undefined;
   const tier = resolveTier(targetUrl, config.trustedSuffixes);
+  // What is logged is the page the request is about. It differs from the
+  // tier target only on /api/ai-check, where an untrusted `image` decides the
+  // tier: logging that value let `&image=` (or a decoy host) replace the page
+  // in request_log for 90 days.
+  const loggedUrl =
+    typeof logMeta?.targetUrl === "string" && logMeta.targetUrl.length <= MAX_TARGET_URL_LENGTH
+      ? logMeta.targetUrl
+      : targetUrl;
   const checks = buildChecks({ ip, tier, limits: config, scope });
 
   const credentials = supabaseCredentials(env);
@@ -307,10 +339,10 @@ export async function checkRateLimit({ ip, targetUrl: rawTargetUrl, config, scop
               200,
             ),
             target_url:
-              typeof targetUrl === "string"
-                ? cleanText(redactUrlSecrets(targetUrl), 2048)
+              typeof loggedUrl === "string"
+                ? cleanText(redactUrlSecrets(loggedUrl), 2048)
                 : undefined,
-            target_host: cleanText(safeHost(targetUrl), 255),
+            target_host: cleanText(safeHost(loggedUrl), 255),
             tier,
             ip_hash: hashIp(ip),
             user_agent: cleanText(logMeta.userAgent, 300),

@@ -29,6 +29,9 @@ function decodeXml(value: string): string {
     .replaceAll("&amp;", "&");
 }
 
+/** Longest <loc> compared with the page's URL (the proxy's own URL limit). */
+const MAX_LOC_LENGTH = 2048;
+
 /**
  * Canonical form for comparing two URLs that should mean the same page:
  * lower-case scheme and host, no fragment, no trailing slash on the path.
@@ -38,7 +41,12 @@ export function comparableUrl(url: string, base?: string): string | null {
   try {
     const u = new URL(url, base);
     if (u.protocol !== "http:" && u.protocol !== "https:") return null;
-    const path = u.pathname.length > 1 ? u.pathname.replace(/\/+$/, "") : "";
+    // Trailing slashes are cut by hand. /\/+$/ rescans a run of slashes from
+    // each of its positions when the run does not end the string: one
+    // 200 KB <loc> of slashes took 14 s.
+    let end = u.pathname.length;
+    while (end > 1 && u.pathname.charCodeAt(end - 1) === 47) end--;
+    const path = u.pathname.length > 1 ? (end === 1 ? "" : u.pathname.slice(0, end)) : "";
     return `${u.protocol}//${u.host.toLowerCase()}${path}${u.search}`;
   } catch {
     return null;
@@ -69,6 +77,11 @@ export function summarizeSitemap(xml: string, pageUrl?: string): SitemapSummary 
     if (close === -1) break;
     entryCount++;
     if (target && !containsPage && kind !== "index") {
+      // No page URL is this long; a longer <loc> is counted, not compared.
+      if (close - open - 5 > MAX_LOC_LENGTH) {
+        from = close + 6;
+        continue;
+      }
       let loc = xml.slice(open + 5, close).trim();
       if (loc.startsWith("<![CDATA[") && loc.endsWith("]]>")) {
         loc = loc.slice(9, -3).trim();

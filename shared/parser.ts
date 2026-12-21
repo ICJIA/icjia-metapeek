@@ -6,6 +6,7 @@
  */
 
 import { load } from "cheerio";
+import { DomHandler, Parser } from "htmlparser2";
 import type { MetaTags } from "./types";
 
 /**
@@ -40,6 +41,12 @@ const MAX_STRING_CHARS = 8192;
 const MAX_ARRAY_ITEMS = 500;
 /** Root-level nodes above which the document is given a single root. */
 const MAX_ROOT_NODES = 16;
+/** Element nesting below which elements are closed as they open (see BoundedDomHandler). */
+const MAX_TREE_DEPTH = 64;
+/** JSON-LD nesting kept in the result; anything deeper is dropped. */
+const MAX_RESULT_DEPTH = 12;
+/** Ceiling on the result's strings, measured as they will be serialized. */
+const MAX_RESULT_CHARS = 3_000_000;
 
 interface DomNode {
   type?: string;
@@ -75,6 +82,60 @@ function ensureSingleRoot($: ReturnType<typeof load>): void {
 }
 
 /**
+ * A DOM builder that bounds how deep the tree goes, while it is parsed.
+ *
+ * Depth costs time twice. htmlparser2 keeps its stack of open elements with
+ * unshift/shift, so every tag costs time in proportion to the depth it opens
+ * at; and every later query walks the tree with a stack that costs the same.
+ * 32,000 nested `<a>` (96 KB) took 26 s to parse; 40,000 nested `<div>` made
+ * each of the ~75 queries quadratic, 32 s in all.
+ *
+ * When an element would open below MAX_TREE_DEPTH, the nearer half of its
+ * open ancestors are closed first, in the parser's stack and in the tree, so
+ * it opens half-way up instead. It keeps its own children and text, nothing
+ * in the page is lost — a tag buried under unclosed markup is still found —
+ * and neither stack grows past the limit. Closing half at a time keeps the
+ * work per tag constant on average.
+ */
+class BoundedDomHandler extends DomHandler {
+  private source: ParserInternals | null = null;
+
+  override onparserinit(parser: Parser): void {
+    this.source = parser as unknown as ParserInternals;
+    super.onparserinit(parser);
+  }
+
+  override onopentag(name: string, attribs: Record<string, string>): void {
+    const source = this.source;
+    if (source) {
+      // Nested <svg>/<math> grow a second stack the same way.
+      while (source.foreignContext.length > MAX_TREE_DEPTH) source.foreignContext.shift();
+      // The parser has already put `name` on top (index 0) of its stack; a
+      // void element (<meta>, <br>) is never put there.
+      if (source.stack.length > MAX_TREE_DEPTH && source.stack[0] === name) {
+        const closing = MAX_TREE_DEPTH >> 1;
+        source.stack.splice(1, closing);
+        for (let i = 0; i < closing; i++) super.onclosetag();
+      }
+    }
+    super.onopentag(name, attribs);
+  }
+}
+
+/** The two fields of htmlparser2's Parser this file reaches into. */
+interface ParserInternals {
+  stack: string[];
+  foreignContext: boolean[];
+}
+
+/** Parses HTML into a document no deeper than MAX_TREE_DEPTH. */
+function parseBounded(html: string) {
+  const handler = new BoundedDomHandler(undefined, PARSER_OPTIONS.xml);
+  new Parser(handler, PARSER_OPTIONS.xml).end(html);
+  return handler.root;
+}
+
+/**
  * Text of a node, stopping at `max` characters. cheerio's `.text()` returns
  * the whole subtree, so 2,000 nested `<h1>` each returned everything below
  * them: 110 KB in, 200 MB out. Iterative, so depth cannot overflow the stack.
@@ -98,20 +159,34 @@ function boundedText(node: DomNode, max: number): string {
 /**
  * Truncates every string and array in the result. The parser's output goes
  * straight into an API response; without a ceiling a 4 MB page of hreflang
- * links became a 14 MB response. Depth is bounded because JSON-LD is.
+ * links became a 14 MB response.
+ *
+ * Three limits, each of which a page has got past before:
+ * - a string is cut at MAX_STRING_CHARS;
+ * - an object or array nested deeper than MAX_RESULT_DEPTH is dropped (null).
+ *   It used to be passed through whole, so a string 14 levels into JSON-LD
+ *   came back uncut, and 8,000 levels made JSON.stringify of the result throw;
+ * - all strings together stay under MAX_RESULT_CHARS as serialized. A control
+ *   character is one character here and six in JSON ("\u0001"), so 4 MB of
+ *   them became a 23 MB response. Once the budget is spent, strings are empty.
  */
-function capResult<T>(value: T, depth = 0): T {
+function capResult<T>(value: T, depth = 0, budget = { left: MAX_RESULT_CHARS }): T {
   if (typeof value === "string") {
-    return (value.length > MAX_STRING_CHARS ? value.slice(0, MAX_STRING_CHARS) : value) as T;
+    const cut = value.length > MAX_STRING_CHARS ? value.slice(0, MAX_STRING_CHARS) : value;
+    const cost = JSON.stringify(cut).length;
+    if (cost > budget.left) return "" as T;
+    budget.left -= cost;
+    return cut as T;
   }
-  if (depth > 12 || value === null || typeof value !== "object") return value;
+  if (value === null || typeof value !== "object") return value;
+  if (depth > MAX_RESULT_DEPTH) return null as T;
   if (Array.isArray(value)) {
     const items = value.length > MAX_ARRAY_ITEMS ? value.slice(0, MAX_ARRAY_ITEMS) : value;
-    return items.map((item) => capResult(item, depth + 1)) as T;
+    return items.map((item) => capResult(item, depth + 1, budget)) as T;
   }
   const out: Record<string, unknown> = {};
   for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-    out[key] = capResult(item, depth + 1);
+    out[key] = capResult(item, depth + 1, budget);
   }
   return out as T;
 }
@@ -123,7 +198,7 @@ function capResult<T>(value: T, depth = 0): T {
  * @returns MetaTags object with title, description, og, twitter, etc.
  */
 export function parseMetaTags(html: string): MetaTags {
-  const $ = load(html, PARSER_OPTIONS);
+  const $ = load(parseBounded(html), PARSER_OPTIONS);
   ensureSingleRoot($);
 
   // Helper to get meta content by selector

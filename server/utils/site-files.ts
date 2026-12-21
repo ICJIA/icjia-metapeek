@@ -16,6 +16,8 @@ import type { SitemapCheckResult } from "#shared/types";
 export interface SiteFiles {
   robotsTxt: string | null;
   llmsTxt: string | null;
+  /** Raw /.well-known/ard.json (Agentic Resource Discovery), null if absent. */
+  ardJson: string | null;
   sitemap: SitemapCheckResult | null;
 }
 
@@ -37,13 +39,13 @@ export async function fetchSiteFiles(
   const origin = new URL(url).origin;
   const startedAt = Date.now();
 
-  const fetchText = async (targetUrl: string): Promise<string | null> => {
+  const fetchText = async (targetUrl: string, allowJson = false): Promise<string | null> => {
     // Follows redirects (apex → www, http → https) with per-hop SSRF
     // validation — a 301 on /robots.txt is not a missing robots.txt.
     const text = await fetchTextFollowingRedirects(
       targetUrl,
       resolvedAddresses,
-      { timeoutMs: 5000, maxBytes: MAX_TEXT_SIZE },
+      { timeoutMs: 5000, maxBytes: MAX_TEXT_SIZE, allowJson },
     );
     if (text === null) return null;
     const body = text.length > MAX_TEXT_SIZE ? text.slice(0, MAX_TEXT_SIZE) : text;
@@ -56,9 +58,14 @@ export async function fetchSiteFiles(
     return body;
   };
 
-  const [robotsTxt, llmsTxt] = await Promise.all([
+  // The ARD manifest is read only from its well-known place on the page's
+  // own origin, through the same validated, pinned fetch as the other two.
+  // A manifest advertised elsewhere (robots.txt "Agentmap:") is reported by
+  // the check, never fetched.
+  const [robotsTxt, llmsTxt, ardJson] = await Promise.all([
     fetchText(`${origin}/robots.txt`),
     fetchText(`${origin}/llms.txt`),
+    fetchText(`${origin}/.well-known/ard.json`, true),
   ]);
 
   // Sitemap: the one robots.txt declares, else the conventional location.
@@ -116,5 +123,5 @@ export async function fetchSiteFiles(
   };
 
   const sitemap = await checkSitemap();
-  return { robotsTxt, llmsTxt, sitemap };
+  return { robotsTxt, llmsTxt, ardJson, sitemap };
 }

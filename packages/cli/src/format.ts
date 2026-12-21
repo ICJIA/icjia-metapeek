@@ -44,14 +44,31 @@ export function palette(color: boolean): Palette {
 }
 
 /**
- * One line of page-derived text made safe for a terminal: C0/C1 control
- * characters (ESC, CSI, BEL…) and the Unicode direction overrides removed,
- * line breaks and tabs collapsed to a space.
+ * Characters a page can use to act on, or hide from, whoever reads a report:
+ * - C0/C1 controls and DEL (ESC, CSI, OSC, BEL…): they drive a terminal;
+ * - direction overrides, isolates and marks: they reorder what is shown;
+ * - the zero-width space, word joiner, byte-order mark and the line and
+ *   paragraph separators: invisible, or a line break no escaping expects;
+ * - Unicode tag characters (U+E0000–E007F): invisible to a person and read
+ *   as plain ASCII by a language model, so a title could carry instructions
+ *   nobody reviewing the report would see.
+ * Tab, line feed and carriage return are not in the set. Nor are the
+ * zero-width joiner and non-joiner, which emoji and several scripts need.
+ */
+const UNSAFE_SOURCE =
+  "\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u061c\\u200b\\u200e\\u200f\\u2028-\\u202e\\u2060\\u2066-\\u2069\\ufeff\\u{e0000}-\\u{e007f}";
+const UNSAFE_RE = new RegExp(`[${UNSAFE_SOURCE}]`, "gu");
+/** The same set less C0, which JSON.stringify has already escaped. */
+const JSON_UNSAFE_RE =
+  /[\u007f-\u009f\u061c\u200b\u200e\u200f\u2028-\u202e\u2060\u2066-\u2069\ufeff\u{e0000}-\u{e007f}]/gu;
+
+/**
+ * One line of page-derived text made safe for a terminal: the characters
+ * above removed, line breaks and tabs collapsed to a space.
  */
 export function clean(value: unknown, max = 400): string {
   const text = String(value ?? "")
-    // eslint-disable-next-line no-control-regex
-    .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, "")
+    .replace(UNSAFE_RE, "")
     .replace(/\s+/g, " ")
     .trim();
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
@@ -67,17 +84,29 @@ export function clean(value: unknown, max = 400): string {
  * the finished text as a backstop.
  */
 export function cleanReport(text: string): string {
-  return text.replace(
-    // eslint-disable-next-line no-control-regex
-    /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,
-    "",
-  );
+  return text.replace(UNSAFE_RE, "");
+}
+
+/**
+ * JSON text made safe to print. JSON.stringify escapes only U+0000–001F, so
+ * a title holding U+009B (CSI) or U+202E (right-to-left override) reached
+ * the terminal raw through `--json`. Each such character becomes its \uXXXX
+ * escape: nothing is lost, and a JSON parser returns the original string.
+ */
+export function jsonSafe(json: string): string {
+  return json.replace(JSON_UNSAFE_RE, (ch) => {
+    let out = "";
+    for (let i = 0; i < ch.length; i++) {
+      out += `\\u${ch.charCodeAt(i).toString(16).padStart(4, "0")}`;
+    }
+    return out;
+  });
 }
 
 /** The result without the parsed HTML source, for `--json`. */
 export function toJson(result: CliResult): string {
   const { sourceHtml: _sourceHtml, ...rest } = result;
-  return JSON.stringify(rest, null, 2);
+  return jsonSafe(JSON.stringify(rest, null, 2));
 }
 
 /**

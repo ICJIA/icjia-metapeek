@@ -119,7 +119,7 @@ export default defineEventHandler(async (event) => {
   const startedAt = Date.now();
 
   try {
-    const [{ robotsTxt, llmsTxt, sitemap }, probe] = await Promise.all([
+    const [{ robotsTxt, llmsTxt, ardJson, sitemap }, probe] = await Promise.all([
       fetchSiteFiles(url, validation.resolvedAddresses!),
       // Never throws; {} means "could not tell", which is reported as null.
       imageUrl ? probeImageUrl(imageUrl) : null,
@@ -150,7 +150,7 @@ export default defineEventHandler(async (event) => {
       statusCode: 200,
       timing: Date.now() - startedAt,
       redirectCount: 0,
-      responseSize: (robotsTxt?.length ?? 0) + (llmsTxt?.length ?? 0),
+      responseSize: (robotsTxt?.length ?? 0) + (llmsTxt?.length ?? 0) + (ardJson?.length ?? 0),
       ip: clientIp,
       userAgent,
     });
@@ -159,6 +159,7 @@ export default defineEventHandler(async (event) => {
       ok: true,
       robotsTxt,
       llmsTxt,
+      ardJson,
       sitemap,
       image,
     };

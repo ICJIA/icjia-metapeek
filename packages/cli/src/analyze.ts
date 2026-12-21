@@ -7,7 +7,7 @@
  * @module cli/analyze
  */
 
-import { validateUrl } from "../../../server/utils/proxy";
+import { allowHttpTargets, validateUrl } from "../../../server/utils/proxy";
 import { fetchWithRedirects } from "../../../server/utils/fetcher";
 import { fetchSiteFiles, type SiteFiles } from "../../../server/utils/site-files";
 import { extractHead, extractBodySnippet } from "../../../shared/html-extract.mjs";
@@ -31,6 +31,9 @@ import { normalizeUrlInput } from "../../../app/utils/urlInput";
 import { analyzeImage, type CliImageAnalysis } from "./image";
 import { renderWithJs } from "./render";
 import { CliError, messageOf } from "./errors";
+
+// NODE_ENV=production (common in CI) made the CLI refuse http:// pages.
+allowHttpTargets();
 
 export interface AnalyzeOptions {
   /** Fetch robots.txt, llms.txt and the sitemap (the web app always does). */
@@ -185,6 +188,7 @@ export async function analyzeUrl(
     ? assessAiReadiness(tags, {
         robotsTxt: siteFiles?.robotsTxt ?? null,
         llmsTxt: siteFiles?.llmsTxt ?? null,
+        ardJson: siteFiles?.ardJson ?? null,
       })
     : null;
 

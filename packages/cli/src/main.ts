@@ -8,18 +8,20 @@
  * @module cli/main
  */
 
-import { readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readSync, statSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { analyzeUrl, analyzeHtml, normalizeUrl, type CliResult } from "./analyze";
 import { fetchSitemapUrls } from "./sitemap";
-import { clean, palette, passes, toHtml, toJson, toLlm, toMarkdown, toTerminal, type Palette } from "./format";
+import { clean, jsonSafe, palette, passes, toHtml, toJson, toLlm, toMarkdown, toTerminal, type Palette } from "./format";
 import { mdEscape } from "../../../app/utils/exporters";
 import { CliError, messageOf } from "./errors";
 
 const CLI_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const REPO_DIR = resolve(CLI_DIR, "../..");
+/** True in the npm package (dist/main.mjs); false in the repository (src/main.ts). */
+const PACKAGED = !fileURLToPath(import.meta.url).endsWith(".ts");
 export const VERSION: string = JSON.parse(
   readFileSync(join(CLI_DIR, "package.json"), "utf-8"),
 ).version;
@@ -28,6 +30,8 @@ const FORMATS = ["terminal", "markdown", "llm", "html"] as const;
 type Format = (typeof FORMATS)[number];
 
 /** Largest HTML file read by --html-file: the proxy's own response limit. */
+/** Set when -h/--help was typed, as opposed to help shown for want of a URL. */
+let helpAsked = false;
 const MAX_HTML_FILE_BYTES = 5_242_880;
 
 export interface Options {
@@ -74,6 +78,7 @@ export function usage(c: Palette): string {
     --tests             Run the CLI's test suite
     -V, --version       Show version
     -h, --help          Show help
+    --                  End of options: in a script, write  metapeek -- "$URL"
 
   What is checked — the same code the web app at https://metapeek.icjia.app runs:
     score (A–F)      title, description, Open Graph, og:image, X/Twitter card,
@@ -81,7 +86,8 @@ export function usage(c: Palette): string {
     indexability     HTTP status, robots meta, X-Robots-Tag, robots.txt, canonical
     SEO insights     search-result width, redirects, structured data, sitemap,
                      charset, viewport, image alt text, duplicates, hreflang, …
-    AI readiness     9 checks, including robots.txt AI-bot access and llms.txt
+    AI readiness     10 checks, including robots.txt AI-bot access, llms.txt
+                     and the ARD manifest
 
   Exit status: 0 = grade A or B · 1 = grade C, D or F · 2 = could not analyze
 
@@ -110,11 +116,26 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env):
     return value;
   };
 
+  // After "--" nothing is an option. A script writes `metapeek -- "$URL"` so
+  // that a URL it does not control cannot be read as --help or -V and end
+  // the run with exit status 0.
+  let positionalOnly = false;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
+    if (arg === "--" && !positionalOnly) {
+      positionalOnly = true;
+      continue;
+    }
+    if (positionalOnly) {
+      if (options.url) throw new CliError(`unexpected argument "${clean(arg, 80)}"`);
+      if (arg === "") throw new CliError("the URL is empty");
+      options.url = arg;
+      continue;
+    }
     switch (arg) {
       case "-h":
       case "--help":
+        helpAsked = true;
         return { ...options, command: "help" };
       case "-V":
       case "--version":
@@ -179,13 +200,41 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env):
   return options;
 }
 
+/**
+ * Standard input, read in pieces and abandoned once it passes the limit.
+ * Reading it whole first (readFileSync) let `curl … | metapeek --html-file -`
+ * buffer whatever the other end sent: 700 MB in, 1.4 GB of memory, before
+ * the size was looked at.
+ */
+function readStdin(): string {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for (;;) {
+    const chunk = Buffer.alloc(65_536);
+    let read: number;
+    try {
+      read = readSync(0, chunk, 0, chunk.length, null);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "EOF") break;
+      if (code === "EAGAIN") {
+        // A non-blocking pipe with nothing in it yet: wait a moment, retry.
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+        continue;
+      }
+      throw error;
+    }
+    if (read === 0) break;
+    total += read;
+    if (total > MAX_HTML_FILE_BYTES) throw new CliError("HTML input is larger than 5 MB");
+    chunks.push(chunk.subarray(0, read));
+  }
+  return Buffer.concat(chunks).toString("utf-8");
+}
+
 function readHtmlFile(path: string): string {
   try {
-    if (path === "-") {
-      const data = readFileSync(0);
-      if (data.length > MAX_HTML_FILE_BYTES) throw new CliError("HTML input is larger than 5 MB");
-      return data.toString("utf-8");
-    }
+    if (path === "-") return readStdin();
     const stat = statSync(path);
     if (!stat.isFile()) throw new CliError(`"${clean(path, 200)}" is not a file`);
     if (stat.size > MAX_HTML_FILE_BYTES) throw new CliError("HTML file is larger than 5 MB");
@@ -258,10 +307,12 @@ async function runSitemap(options: Options, c: Palette): Promise<number> {
   if (options.json) {
     const rows = results.map((r) => (r.ok ? JSON.parse(toJson(r)) : r));
     process.stdout.write(
-      JSON.stringify(
-        { ok: true, sitemap: sitemapUrl, count: results.length, summary: { pass, fail, error }, timing, results: rows },
-        null,
-        2,
+      jsonSafe(
+        JSON.stringify(
+          { ok: true, sitemap: sitemapUrl, count: results.length, summary: { pass, fail, error }, timing, results: rows },
+          null,
+          2,
+        ),
       ) + "\n",
     );
   } else if (options.format === "markdown") {
@@ -344,12 +395,28 @@ export async function main(argv: string[]): Promise<number> {
   }
   if (options.command === "help") {
     process.stdout.write(usage(c));
-    return argv.length === 0 ? 2 : 0;
+    // Help that was asked for is a success. Help shown because there was
+    // nothing to analyze (no arguments, or an empty "$URL") is not: a CI
+    // step must not pass having checked nothing.
+    if (helpAsked) return 0;
+    if (argv.length > 0) process.stderr.write("Error: no URL given.\n");
+    return 2;
   }
   if (options.command === "tests") {
+    const vitest = join(REPO_DIR, "node_modules", "vitest", "vitest.mjs");
+    // In the package REPO_DIR is whatever directory sits two above it, so
+    // nothing there is looked for, let alone run.
+    if (PACKAGED || !existsSync(vitest)) {
+      // The npm package carries no tests: they compare the CLI with the web
+      // app's modules, which live in the repository.
+      process.stderr.write(
+        "Error: --tests runs from a checkout of https://github.com/ICJIA/icjia-metapeek (after pnpm install).\n",
+      );
+      return 2;
+    }
     const run = spawnSync(
       process.execPath,
-      [join(REPO_DIR, "node_modules", "vitest", "vitest.mjs"), "run", "tests/cli"],
+      [vitest, "run", "tests/cli"],
       { cwd: REPO_DIR, stdio: "inherit" },
     );
     return run.status ?? 2;

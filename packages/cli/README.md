@@ -11,11 +11,11 @@ The CLI does not have an analysis of its own. It loads the modules the web app a
 
 **Web app:** https://metapeek.icjia.app · **Changelog:** [CHANGELOG.md](CHANGELOG.md)
 
-![The metapeek CLI analyzing audit.icjia.app: score, og:image, indexability, SEO insights, AI readiness and metadata](metapeek-cli.png)
+![The metapeek CLI analyzing audit.icjia.app: score, og:image, indexability, SEO insights, AI readiness and metadata](https://raw.githubusercontent.com/ICJIA/icjia-metapeek/main/packages/cli/metapeek-cli.png)
 
 The web app, about to analyze the same page:
 
-![The MetaPeek web app with audit.icjia.app in the URL field](../../public/screenshot-web.png)
+![The MetaPeek web app with audit.icjia.app in the URL field](https://raw.githubusercontent.com/ICJIA/icjia-metapeek/main/public/screenshot-web.png)
 
 ## Contents
 
@@ -38,7 +38,7 @@ The web app, about to analyze the same page:
 | **og:image** | Whether the URL serves an image, its content type, its pixel size, and how that size fares on each of the seven platforms |
 | **Indexability** | One verdict (`indexable` / `at-risk` / `blocked`) from the HTTP status, robots meta, `X-Robots-Tag`, robots.txt and the canonical link |
 | **SEO insights** | Advisory checks: search-result pixel width, redirects, structured-data validity, XML sitemap, charset, favicon, viewport, og:type, image alt text, duplicate tags, hreflang, resource hints, detected technologies and analytics |
-| **AI readiness** | Nine checks (JSON-LD, authorship, freshness, canonical, language, description quality, AI crawl directives, robots.txt AI-bot access, llms.txt) and a `ready` / `partial` / `not-ready` verdict |
+| **AI readiness** | Ten checks (JSON-LD, authorship, freshness, canonical, language, description quality, AI crawl directives, robots.txt AI-bot access, llms.txt format, ARD manifest) and a `ready` / `partial` / `not-ready` verdict |
 | **JavaScript dependence** | With `--render`: the tags after the page's scripts run, and which of them a crawler that does not run JavaScript would miss |
 
 Only the score decides the exit status. Indexability, SEO insights and AI readiness are reported beside it, as in the web app.
@@ -69,8 +69,24 @@ Like the web page, the CLI analyzes the page's `<head>` when fetching a URL, so 
 
 ## Requirements and install
 
-- **Node.js 22.18 or newer** (the version this repository pins in `.nvmrc`)
-- **This repository, with its dependencies installed** — the CLI runs the web app's code in place
+**Node.js 22.18 or newer.**
+
+### From npm
+
+```bash
+npm install -g @icjia/metapeek-cli     # then: metapeek example.com
+npx @icjia/metapeek-cli example.com    # or run it without installing
+```
+
+The package is the same code as this repository, bundled when it is published; its version is the CLI version in [CHANGELOG.md](CHANGELOG.md).
+
+Use the scoped name. The unscoped `metapeek` on npm is an unrelated project by someone else (it reads image metadata) and installs a command of the same name, so `npx metapeek` runs that, not this.
+
+The HTML parser (cheerio and the packages it is built on) is bundled into the package rather than installed beside it; their licences are in `dist/THIRD-PARTY-LICENSES.txt`. The reason is in [How it works](#how-it-works).
+
+### From this repository
+
+The CLI then runs the web app's code in place, so it is always the checkout's version:
 
 ```bash
 git clone https://github.com/ICJIA/icjia-metapeek.git
@@ -86,13 +102,15 @@ ln -s "$PWD/packages/cli/metapeek" ~/.local/bin/metapeek
 
 A shell alias (`alias metapeek='/path/to/icjia-metapeek/packages/cli/metapeek'`) also works, but only in shells that load your profile.
 
+### For `--render`
+
 `--render` additionally needs a headless Chromium on the machine. Playwright's is used when present:
 
 ```bash
-pnpm exec playwright install chromium
+npx playwright install chromium        # in the repository: pnpm exec playwright install chromium
 ```
 
-To use another build, set `CHROMIUM_EXECUTABLE_PATH` to a `chrome-headless-shell` binary.
+To use another build, set `CHROMIUM_EXECUTABLE_PATH` to the absolute path of a `chrome-headless-shell` binary. A relative path is ignored, here and in `PLAYWRIGHT_BROWSERS_PATH`: it would be resolved against whatever directory you happen to be in, and this names a program to run.
 
 Python and `jq` are no longer needed (they were through 2.x).
 
@@ -166,7 +184,7 @@ Two things to tell it as well:
 ```jsonc
 {
   "ok": true,
-  "cliVersion": "3.1.1",
+  "cliVersion": "3.2.0",
   "mode": "url",                 // "html" for --html-file
   "url": "https://example.com",
   "finalUrl": "https://example.com/",
@@ -205,6 +223,14 @@ Two things to tell it as well:
 
 Every terminal report ends with its status, e.g. `✓ Pass (exit 0) — grade A`.
 
+**In a script, put `--` before a URL you do not control:**
+
+```bash
+metapeek --json -- "$URL"
+```
+
+Nothing after `--` is read as an option, so a value of `--help` or `-V` cannot end the run with status 0. An empty URL is status 2, with or without `--`: only help that was asked for (`-h`, `--help`) exits 0.
+
 ## Security
 
 The CLI fetches whatever URL it is given, and prints what that page says about itself. Both are treated as hostile.
@@ -223,7 +249,8 @@ To analyze a page on a private address, fetch it yourself and pass the HTML with
 
 - Terminal reports strip control characters, escape sequences and Unicode direction overrides from everything that came from the page, so a title cannot repaint or spoof the terminal.
 - Markdown and HTML reports use the web app's exporters, which escape every page-derived value. Like the AI-assistant report, they are also stripped of control characters and direction overrides before printing (line breaks and tabs are kept), so viewing one in a terminal is as safe as the terminal report.
-- JSON is emitted by `JSON.stringify`; control characters are escaped, never raw.
+- The same reports also lose the characters a reader cannot see: the zero-width space, direction marks, the byte-order mark, and Unicode tag characters (U+E0000–E007F), which are invisible to a person but read as plain text by a language model. The zero-width joiner and non-joiner are kept, because emoji and several scripts need them.
+- JSON is emitted by `JSON.stringify`, and every character in the two groups above is then written as its `\uXXXX` escape. Nothing is lost (a JSON parser returns the original string) and nothing reaches the terminal raw. Before 3.2.0 only U+0000–001F were escaped.
 - None of this makes the *content* trustworthy. See [Using it from an LLM or agent](#using-it-from-an-llm-or-agent).
 
 **`--render`** runs the page's JavaScript in a headless Chromium on your machine. It is off by default. When used, it runs the hosted renderer's code unchanged (`netlify/functions/fetch-spa.mjs`):
@@ -244,10 +271,11 @@ To analyze a page on a private address, fetch it yourself and pass the HTML with
 ## Testing
 
 ```bash
-metapeek --tests          # or, from the repository root: pnpm exec vitest run tests/cli
+metapeek --tests          # from a checkout; or, from the repository root: pnpm exec vitest run tests/cli
 ```
 
 - `tests/cli/parity.test.ts` — the real CLI against fixtures, compared with the web app's modules; the exports; refusal of private addresses and non-http schemes; argument errors.
+- `tests/cli/package.test.ts` — the npm package: its manifest, that its dependency versions are the web app's, and that the built bundle gives the same JSON as the CLI run from the repository.
 - `tests/cli/units.test.ts` — argument parsing, terminal sanitizing against a hostile page, sitemap listing (including entity and `DOCTYPE` input), image-size reading, the per-platform size verdict.
 
 They run with the repository's suite (`pnpm test`) and in CI, and need no network: fixture images live on the reserved `.test` domain, which never resolves.
@@ -256,7 +284,8 @@ They run with the repository's suite (`pnpm test`) and in CI, and need no networ
 
 ```
 packages/cli/
-├── metapeek          # launcher: checks Node and dependencies, then loads src/
+├── metapeek          # launcher: checks Node, then loads src/ (repository) or dist/ (npm package)
+├── build.mjs         # builds dist/ for the npm package; run by `npm pack` and `npm publish`
 ├── src/
 │   ├── main.ts       # arguments, modes, exit status
 │   ├── analyze.ts    # the web page's sequence: fetch → head → parse → score → site checks
@@ -267,7 +296,19 @@ packages/cli/
 └── test/fixtures/    # pages used by tests/cli/
 ```
 
-`src/` is TypeScript. Node removes the types as it loads each file, so there is no build step and no compiled copy to fall out of date. The launcher adds one thing Node lacks: the web app's modules import each other without file extensions, and a small resolver hook, limited to files in this repository, supplies the `.ts`.
+`src/` is TypeScript. In the repository, Node removes the types as it loads each file, so there is no build step and no compiled copy to fall out of date. The launcher adds one thing Node lacks: the web app's modules import each other without file extensions, and a small resolver hook, limited to files in this repository, supplies the `.ts`.
+
+The npm package cannot reach into a repository, so `build.mjs` bundles `src/` and the web-app modules it imports into `dist/` at the moment the package is packed. `dist/` is never committed. The build refuses to inline anything from `node_modules`: third-party code stays in `dependencies`, where `npm audit` can see it.
+
+### Publishing
+
+```bash
+git status --short   # must print nothing: the package is built from the working tree
+cd packages/cli
+npm publish          # runs build.mjs first; asks for a one-time password
+```
+
+`build.mjs` bundles cheerio's tree and nothing else from `node_modules`; any other package must be listed in `dependencies`, or the build fails. It also fails if the css-what it would bundle is older than 8.1.0. cheerio depends, through css-select 5, on css-what 6, which has open advisories; this repository replaces it with a pnpm override, and an override does not travel with a published package. Installed the ordinary way, the CLI got css-what 6 and `npm audit` reported it with "no fix available". Bundled, the package carries the patched code the tests ran.
 
 ## License
 

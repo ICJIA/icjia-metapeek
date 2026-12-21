@@ -200,7 +200,9 @@ export function validateStructuredData(
       .filter((t): t is string => t !== null);
 
     for (const type of types) {
-      const spec = TYPE_SPECS[type];
+      // The type is the page's word. Looked up plainly, "constructor" or
+      // "toString" found Object.prototype's member, which is not a spec.
+      const spec = Object.hasOwn(TYPE_SPECS, type) ? TYPE_SPECS[type] : undefined;
       if (!spec) {
         findings.push({
           type,

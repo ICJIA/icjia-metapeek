@@ -10,7 +10,7 @@
 
 import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { CliError } from "./errors";
 
@@ -23,11 +23,17 @@ export interface RenderedPage {
 
 /** Finds a chrome-headless-shell binary: the env override, then Playwright's cache. */
 export function findHeadlessShell(env: NodeJS.ProcessEnv = process.env): string | null {
+  // Both variables name something that will be executed. A relative value
+  // (Playwright's own PLAYWRIGHT_BROWSERS_PATH=0 is one) resolves against
+  // the current directory, so running `metapeek --render` inside a cloned
+  // repository could launch a "browser" that repository planted. Only an
+  // absolute path is honoured.
   const override = env.CHROMIUM_EXECUTABLE_PATH;
-  if (override) return existsSync(override) ? override : null;
+  if (override) return isAbsolute(override) && existsSync(override) ? override : null;
 
+  const browsersPath = env.PLAYWRIGHT_BROWSERS_PATH;
   const roots = [
-    env.PLAYWRIGHT_BROWSERS_PATH,
+    browsersPath && isAbsolute(browsersPath) ? browsersPath : undefined,
     join(homedir(), "Library", "Caches", "ms-playwright"),
     join(homedir(), ".cache", "ms-playwright"),
     env.LOCALAPPDATA ? join(env.LOCALAPPDATA, "ms-playwright") : undefined,
@@ -59,8 +65,9 @@ export async function renderWithJs(url: string): Promise<RenderedPage> {
   const executable = findHeadlessShell();
   if (!executable) {
     throw new CliError(
-      "--render needs a headless Chromium. Install one with `pnpm exec playwright install chromium` " +
-        "in the MetaPeek repository, or set CHROMIUM_EXECUTABLE_PATH to a chrome-headless-shell binary.",
+      "--render needs a headless Chromium. Install one with `npx playwright install chromium` " +
+        "(`pnpm exec playwright install chromium` in the MetaPeek repository), or set " +
+        "CHROMIUM_EXECUTABLE_PATH to a chrome-headless-shell binary.",
     );
   }
   process.env.CHROMIUM_EXECUTABLE_PATH = executable;
