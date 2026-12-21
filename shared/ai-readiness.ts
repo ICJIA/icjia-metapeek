@@ -495,6 +495,11 @@ const LLMS_H1_RE = /^[^\S\r\n]*#[^\S\r\n]+.+/m;
 /** A Markdown link, "[text](target)", on one line. */
 const LLMS_LINK_RE = /\[[^[\]\r\n]+\]\([^)\r\n]+\)/;
 const LLMS_MIN_LENGTH = 50;
+/** "#Title": an H1 written without the space Markdown needs. */
+const LLMS_UNSPACED_H1_RE = /^[^\S\r\n]*#[^#\s]/m;
+/** "## Section" or deeper. */
+const LLMS_SUBHEADING_RE = /^[^\S\r\n]*#{2,6}[^\S\r\n]+\S/m;
+const LLMS_BARE_URL_RE = /https?:\/\/[^\s<>()[\]]+/g;
 
 function checkLlmsTxt(llmsTxt: string | null): AiReadinessCheck {
   const id = "llms-txt";
@@ -529,21 +534,41 @@ function checkLlmsTxt(llmsTxt: string | null): AiReadinessCheck {
 
   // The same three tests, with the same patterns, as Lighthouse's Agentic
   // Browsing "llms-txt" audit, so a file that is green here is green there.
+  // Each fix says what to add, from what the file already has. It reports
+  // counts and never quotes the file: `suggestion` is MetaPeek's own text, and
+  // a stranger's llms.txt must not be able to put words in it.
   const problems: string[] = [];
   const fixes: string[] = [];
   if (!LLMS_H1_RE.test(llmsTxt)) {
     problems.push("no H1 heading");
-    fixes.push('Start the file with an H1 naming the site ("# Site name").');
+    if (LLMS_UNSPACED_H1_RE.test(llmsTxt)) {
+      fixes.push('Put a space after the "#" of the title line ("# Site name", not "#Site name").');
+    } else if (LLMS_SUBHEADING_RE.test(llmsTxt)) {
+      fixes.push(
+        'The file has "##" headings but no title. Add a first line with one "#": "# Your site name".',
+      );
+    } else {
+      fixes.push('Add a first line that names the site: "# Your site name".');
+    }
   }
   if (!LLMS_LINK_RE.test(llmsTxt)) {
     problems.push("no Markdown links");
-    fixes.push(
-      "Write its links as Markdown links, e.g. \"- [About](https://example.com/about): what the page covers\". A bare URL does not count as a link.",
-    );
+    const bareUrls = llmsTxt.match(LLMS_BARE_URL_RE)?.length ?? 0;
+    if (bareUrls > 0) {
+      fixes.push(
+        `The file has ${bareUrls} plain-text URL${bareUrls === 1 ? "" : "s"}, and a plain URL does not count as a link. Rewrite each as a Markdown link: "- About: https://example.com/about" becomes "- [About](https://example.com/about)".`,
+      );
+    } else {
+      fixes.push(
+        'Add a list of links to your key pages under a "##" heading, one per line: "- [About](https://example.com/about): what the page covers".',
+      );
+    }
   }
   if (llmsTxt.length < LLMS_MIN_LENGTH) {
     problems.push(`very short (${llmsTxt.length} characters)`);
-    fixes.push("Add a summary of the site and links to its key pages.");
+    fixes.push(
+      'Add a one-paragraph summary of the site under the title (a line starting with ">") and links to its key pages.',
+    );
   }
 
   if (problems.length > 0) {
@@ -552,7 +577,7 @@ function checkLlmsTxt(llmsTxt: string | null): AiReadinessCheck {
       label,
       status: "warn",
       message: `llms.txt found, but it does not follow the llmstxt.org format: ${problems.join(", ")}.`,
-      suggestion: `${fixes.join(" ")} Lighthouse's Agentic Browsing audit fails an llms.txt for the same reasons.`,
+      suggestion: `To fix: ${fixes.join(" ")} Lighthouse's Agentic Browsing audit fails an llms.txt for the same reasons; the format is described at llmstxt.org.`,
       detail,
     };
   }

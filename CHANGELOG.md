@@ -51,6 +51,16 @@ A full axe-core (WCAG 2.1 AA) accessibility audit was performed on 2026-03-26 us
 
 ---
 
+## [0.27.1] - 2026-12-21
+
+### Changed
+
+- **The llms.txt warning says what to add.** The fix text added in 0.27.0 was the same whatever the file looked like. It now reads the file: a file with plain-text URLs is told how many it has and how to rewrite one as a Markdown link; a file with no URLs is told to add a list of links; a missing title is told apart as `#Title` without its space, `##` headings with no `#` title, or no heading at all. The text starts with "To fix:" and appears in the AI readiness panel, every export and the CLI. It reports counts and never quotes the file, so a stranger's llms.txt cannot put words in MetaPeek's advice.
+
+### Tests
+
+- `tests/unit/aiReadinessLlmsTxt.test.ts` (+3, 11 in all). 532 unit tests pass.
+
 ## [0.27.0] - 2026-12-21
 
 ### Changed

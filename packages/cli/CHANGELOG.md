@@ -8,6 +8,18 @@ and the CLI follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [3.1.1] - 2026-12-21
+
+### Changed
+
+- **The llms.txt warning says what to add.** The `suggestion` of the
+  `llms-txt` check now depends on the file: how many plain-text URLs to
+  rewrite as Markdown links, or that a list of links is missing; and which
+  kind of title is missing. It starts with "To fix:", stays under the 600
+  characters the terminal report prints, and never quotes the file.
+
+---
+
 ## [3.1.0] - 2026-12-21
 
 ### Changed
