@@ -172,6 +172,12 @@ const moments = [
           >
             Analyzer
           </NuxtLink>
+          <NuxtLink
+            to="/guides"
+            class="rounded-lg px-3 py-2.5 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:text-gray-300 dark:hover:bg-gray-800"
+          >
+            Guides
+          </NuxtLink>
           <ClientOnly>
             <button
               type="button"

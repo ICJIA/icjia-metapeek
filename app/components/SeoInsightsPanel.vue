@@ -189,6 +189,11 @@ const statusColor = (status: string) => {
               </span>
             </li>
           </ul>
+          <GuideLink
+            v-if="result.indexability.verdict !== 'indexable'"
+            panel="indexability"
+            check-id="status"
+          />
         </div>
       </div>
     </section>
@@ -221,6 +226,11 @@ const statusColor = (status: string) => {
           >
             {{ check.suggestion }}
           </p>
+          <GuideLink
+            v-if="check.status === 'warn' || check.status === 'info'"
+            panel="seo"
+            :check-id="check.id"
+          />
         </div>
       </div>
     </div>

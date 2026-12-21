@@ -28,7 +28,7 @@ finding, why it mattered in this codebase, and what was done about it — in
 
 - `pnpm audit --prod --audit-level high` → **exits clean**
 - `pnpm audit` (all severities, production and development) → **no known vulnerabilities** as of 0.28.0; nothing is on an ignore list
-- **581** unit, security, integration and CLI tests pass (plus 19 Playwright e2e)
+- **598** unit, security, integration and CLI tests pass (plus 23 Playwright e2e)
 - Production build succeeds with the Nitro netlify preset, prerender included
 - Re-checked automatically: `.github/workflows/audit.yml`, weekly and on every dependency change
 
@@ -51,6 +51,18 @@ A full axe-core (WCAG 2.1 AA) accessibility audit was performed on 2026-03-26 us
 **Tests:** 5 Playwright tests (3 axe-core scans + 2 keyboard navigation) — all passing with 0 violations.
 
 ---
+
+## [0.29.0] - 2026-12-21
+
+### Added
+
+- **Guides.** Ten pages at `/guides` that explain what the analyzer's checks look for and how to fix a page that does not pass: Open Graph tags, og:image, tags added by JavaScript, title and description, the indexability verdict, the canonical URL, AI crawlers, llms.txt, the ARD manifest and structured data. Each is written from the rules in `shared/`, with snippets for plain HTML and Nuxt.
+- **"How to fix this" links.** A check that does not pass, in the score, SEO Insights or AI readiness panels and on the indexability verdict, links to the guide that explains it. `shared/guides.ts` holds the mapping; a check with no guide has no link.
+- "Guides" in the header of the analyzer and the Why page; `/guides` in `llms.txt`. The pages are prerendered and appear in the sitemap.
+
+### Tests
+
+- `tests/unit/guides.test.ts` (17): the registry is whole, every mapped check exists, the numbers the guides quote are the analyzer's constants, and each guide's examples pass the checks they describe. `tests/e2e/guides.spec.ts` (4), with axe scans in both themes. 598 unit tests and 23 end-to-end tests pass.
 
 ## [0.28.0] - 2026-12-21
 

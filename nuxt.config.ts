@@ -1,6 +1,7 @@
 // https://nuxt.com/docs/api/configuration/nuxt-config
 import metapeekConfig from "./metapeek.config";
 import pkg from "./package.json";
+import { GUIDES } from "./shared/guide-content";
 
 export default defineNuxtConfig({
   modules: ["@nuxt/ui", "@vueuse/nuxt", "@nuxtjs/seo", "@nuxt/eslint"],
@@ -160,6 +161,11 @@ export default defineNuxtConfig({
     "/": { prerender: true },
     // Static explainer page ("Why do I need this?"), linked from the header.
     "/why": { prerender: true },
+    // The guides: static text, one page each (shared/guide-content.ts).
+    "/guides": { prerender: true },
+    ...Object.fromEntries(
+      GUIDES.map((guide) => [`/guides/${guide.slug}`, { prerender: true }]),
+    ),
     // Static shell from the CDN; the data is fetched client-side from
     // /api/status (itself CDN-cached 60s), so a page view costs no
     // function invocation and the numbers stay live. robots:false keeps the

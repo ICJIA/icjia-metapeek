@@ -27,5 +27,6 @@ GET /api/analyze?url=<encoded-url> — Returns JSON with parsed meta tags, diagn
 ## Links
 
 - [Live app](https://metapeek.icjia.app): the web tool
+- [Guides](https://metapeek.icjia.app/guides): what each check means and how to fix it — link previews, indexability, llms.txt, the ARD manifest, AI crawlers, structured data
 - [Source code](https://github.com/ICJIA/icjia-metapeek): GitHub repository, README and changelog
 - [ICJIA](https://icjia.illinois.gov): Illinois Criminal Justice Information Authority

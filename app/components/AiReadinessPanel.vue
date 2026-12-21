@@ -139,6 +139,11 @@ const statusColor = (status: string) => {
           >
             {{ check.suggestion }}
           </p>
+          <GuideLink
+            v-if="check.status === 'warn' || check.status === 'fail'"
+            panel="ai"
+            :check-id="check.id"
+          />
         </div>
       </div>
     </div>

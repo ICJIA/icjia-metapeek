@@ -799,6 +799,17 @@ const exportAsHtml = () => {
           </button>
           <div class="flex shrink-0 items-center sm:gap-1">
             <NuxtLink
+              to="/guides"
+              class="flex items-center gap-1.5 rounded-lg px-2.5 sm:px-3 min-h-[44px] min-w-[44px] justify-center text-sm font-semibold text-blue-700 dark:text-blue-400 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500"
+            >
+              <UIcon
+                name="i-heroicons-book-open"
+                class="w-5 h-5 shrink-0"
+                aria-hidden="true"
+              />
+              <span class="sr-only sm:not-sr-only">Guides</span>
+            </NuxtLink>
+            <NuxtLink
               to="/why"
               class="flex items-center gap-1.5 rounded-lg px-2.5 sm:px-3 min-h-[44px] min-w-[44px] justify-center text-sm font-semibold text-blue-700 dark:text-blue-400 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500"
             >

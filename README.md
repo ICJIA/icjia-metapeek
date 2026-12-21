@@ -7,7 +7,7 @@
 **Live app:** [https://metapeek.icjia.app](https://metapeek.icjia.app)
 
 [![Netlify Status](https://api.netlify.com/api/v1/badges/e2999615-35c5-44fa-8486-fc7c555c9916/deploy-status)](https://app.netlify.com/projects/clinquant-lily-1beabe/deploys)
-[![Tests](https://img.shields.io/badge/tests-581%20passing-brightgreen)](https://github.com/ICJIA/icjia-metapeek)
+[![Tests](https://img.shields.io/badge/tests-598%20passing-brightgreen)](https://github.com/ICJIA/icjia-metapeek)
 [![Nuxt](https://img.shields.io/badge/Nuxt-4.7.1-00DC82?style=flat&logo=nuxt.js)](https://nuxt.com/)
 [![Nuxt UI](https://img.shields.io/badge/Nuxt%20UI-4.13.2-00DC82?style=flat&logo=nuxt.js)](https://ui.nuxt.com/)
 [![Vue](https://img.shields.io/badge/Vue-3.5.47-4FC08D?style=flat&logo=vue.js)](https://vuejs.org/)
@@ -258,6 +258,20 @@ These checks appear in a dedicated "SEO Insights" panel after the AI Readiness s
 - **Status** — Pass (green), info (blue), advisory warning (amber), or N/A (gray)
 - **Detail** — The actual HTML found (or what's missing)
 - **Suggestion** — Actionable fix with explanation of SEO impact
+
+### Guides — What Each Check Means, and How to Fix It ✅
+
+Ten short guides at [`/guides`](https://metapeek.icjia.app/guides), each explaining checks the analyzer runs, by the analyzer's own rules. A check that does not pass carries a **How to fix this** link to the guide for it, so the advice starts from what the page got wrong.
+
+| Group | Guides |
+|-------|--------|
+| Link previews | The Open Graph tags every page needs · Fixing a missing, broken or undersized og:image · Tags added by JavaScript |
+| Search results | Writing a title and description that fit · Reading the indexability verdict · Setting the canonical URL |
+| AI systems and agents | Letting AI crawlers in, or keeping them out · Writing an llms.txt that passes · The ARD manifest · Adding structured data |
+
+- **One source for the rules.** The text is data in `shared/guide-content.ts`; `shared/guides.ts` maps each check to its guide. `tests/unit/guides.test.ts` fails if a guide quotes a length, image size or crawler list that the analyzer no longer uses, and runs each guide's own examples (the llms.txt template, the JSON-LD block, the robots.txt rules) through the checks they describe.
+- **Rendered as text.** Guides use two inline marks, `code` and links, parsed into segments; nothing is inserted as HTML. Pages are prerendered and carry their own Open Graph tags, canonical URL and `TechArticle` JSON-LD.
+- **Snippets for plain HTML and Nuxt**, the stacks ICJIA sites use.
 
 ### Phase 4 — API Endpoint & Isomorphic Core ✅ Complete
 
@@ -720,6 +734,8 @@ icjia-metapeek/
 │   ├── diagnostics.ts       # Diagnostic analysis (pure function)
 │   ├── score.ts             # Quality scoring (pure function)
 │   ├── ai-readiness.ts      # AI readiness checks (pure function)
+│   ├── guides.ts            # Guide registry: check → guide, inline text format
+│   ├── guide-content.ts     # The text of every guide
 │   ├── seo-insights.ts      # SEO insights advisory checks (pure function)
 │   ├── indexability.ts      # Indexability verdict from status, robots, canonical
 │   ├── robots-txt.ts        # RFC 9309 rule matching; Sitemap: extraction
@@ -766,6 +782,7 @@ icjia-metapeek/
 │   │   └── useSeoInsights.ts    # SEO insights composable
 │   ├── pages/
 │   │   ├── index.vue        # The analyzer
+│   │   ├── guides/          # /guides and /guides/<slug>, prerendered
 │   │   └── status.vue       # Service status page
 │   ├── types/
 │   │   └── meta.ts          # Re-exports from shared/types
@@ -802,7 +819,7 @@ icjia-metapeek/
 │   ├── security-testing-guide.md
 │   ├── logging-and-monitoring.md
 │   └── initial-package-json.md
-├── tests/                   # Test suites (581 passing)
+├── tests/                   # Test suites (598 passing)
 │   ├── unit/                # Vitest unit tests
 │   │   ├── useMetaParser.test.ts
 │   │   ├── useDiagnostics.test.ts
@@ -988,7 +1005,7 @@ pnpm audit             # Production CVE audit (high+critical only)
 
  Running `pnpm test:all` produces verbose output showing each test:
 
-**Unit, Security, Integration & CLI Tests (581 tests)** — Vitest with verbose reporter
+**Unit, Security, Integration & CLI Tests (598 tests)** — Vitest with verbose reporter
 
 ```
 ✓ tagDefaults > generateDefaultTags > title generation > uses og:title when available
@@ -1085,14 +1102,14 @@ All five phases are complete. For ongoing development:
 
 ### Testing Requirements
 
-- **Unit, security, integration & CLI tests:** 581 tests covering the isomorphic core (`shared/`), composables, utilities, report builders, the server proxy, rate limiting, and the CLI (including its parity with the web app)
-- **E2E:** 19 Playwright tests — 6 accessibility (axe-core, zero WCAG 2.1 AA violations, plus keyboard navigation), 2 reset behavior, 3 SEO insights, 6 og:image probe, 2 shared-link (`?url=`)
+- **Unit, security, integration & CLI tests:** 598 tests covering the isomorphic core (`shared/`), composables, utilities, report builders, the server proxy, rate limiting, and the CLI (including its parity with the web app)
+- **E2E:** 23 Playwright tests — 6 accessibility (axe-core, zero WCAG 2.1 AA violations, plus keyboard navigation), 2 reset behavior, 3 SEO insights, 4 guides, 6 og:image probe, 2 shared-link (`?url=`)
 - **Lighthouse:** Accessibility score must be 100; Performance score must be ≥ 98 on mobile
 - **Manual testing:** Keyboard-only navigation must work
 - **Screen reader:** Test with NVDA or VoiceOver
 - **Linting:** Zero ESLint errors or warnings
 
-Run `pnpm test:all` to execute the complete test suite (581 unit/security/integration/CLI + 19 e2e = 600 tests).
+Run `pnpm test:all` to execute the complete test suite (598 unit/security/integration/CLI + 23 e2e = 621 tests).
 
 ### Accessibility Standards
 

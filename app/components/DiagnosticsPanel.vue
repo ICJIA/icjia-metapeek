@@ -389,6 +389,11 @@ const validateStructuredData = (schema: Record<string, unknown>) => {
             >
               💡 {{ item.result.suggestion }}
             </p>
+            <GuideLink
+              v-if="item.result.status !== 'green'"
+              panel="diagnostics"
+              :check-id="item.key"
+            />
           </div>
         </div>
       </div>
