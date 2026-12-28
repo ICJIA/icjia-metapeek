@@ -29,4 +29,18 @@ describe("published attacks on HTML parsing libraries", { timeout: 60_000 }, () 
       expect({ title, description }).toEqual({ title: "T", description: "D" });
     });
   }
+
+  it("reads only a script's own text, so that nested ones do not multiply it", () => {
+    // Inside <svg>, scripts nest. The outer one's JSON must not include the inner one's.
+    const own = '<svg><script type="application/ld+json">{"@type":"A"}<script type="application/ld+json">{"@type":"B"}</script></script></svg>';
+    expect(parseMetaTags(own).structuredData).toEqual([{ "@type": "A" }, { "@type": "B" }]);
+    const started = performance.now();
+    parseMetaTags("<svg>" + '<script type="application/ld+json">'.repeat(62) + `[${"{},".repeat(1_300_000)}{}]`);
+    expect(performance.now() - started).toBeLessThan(2000 * PATIENCE);
+  });
+
+  it("keeps no more structured data than the result may carry", () => {
+    const { structuredData } = parseMetaTags(`<script type="application/ld+json">[${"{},".repeat(5000)}{}]</script>`);
+    expect(structuredData).toHaveLength(500);
+  });
 });

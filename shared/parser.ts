@@ -6,7 +6,7 @@
  */
 
 import { compile } from "css-select";
-import { DomHandler, isTag, type AnyNode, type Document, type Element } from "domhandler";
+import { DomHandler, isTag, isText, type AnyNode, type Document, type Element } from "domhandler";
 import { Parser } from "htmlparser2";
 import type { MetaTags } from "./types";
 
@@ -127,6 +127,17 @@ function boundedText(node: DomNode, max = Infinity): string {
     }
   }
   return out.slice(0, max);
+}
+
+/**
+ * The code of a <script>: the text directly in it, and not that of elements
+ * below it. Inside <svg> a <script> is read as an ordinary element, so scripts
+ * can nest; with all the text below, 62 nested ones around 4 MB gave 250 MB.
+ */
+function scriptText(script: Element): string {
+  let out = "";
+  for (const child of script.children) if (isText(child)) out += child.data;
+  return out;
 }
 
 /**
@@ -304,8 +315,10 @@ export function parseMetaTags(html: string): MetaTags {
       // these as objects (schema["@type"]). Keep plain objects only —
       // flattening a top-level array and dropping non-object @graph entries —
       // so one hostile <script> cannot crash the analysis.
-      const data: unknown = JSON.parse(textOf(script) || "");
+      const data: unknown = JSON.parse(scriptText(script) || "");
       for (const item of Array.isArray(data) ? data : [data]) {
+        // The result keeps no more than this (see capResult).
+        if (structuredData.length >= MAX_ARRAY_ITEMS) break;
         if (!isPlainObject(item)) continue;
         if (Array.isArray(item["@graph"])) {
           item["@graph"] = item["@graph"].filter(isPlainObject);
@@ -367,7 +380,7 @@ export function parseMetaTags(html: string): MetaTags {
   for (const el of all("script")) {
     const src = el.attribs.src;
     if (src) scriptSrcs.push(src);
-    const inline = textOf(el);
+    const inline = scriptText(el);
     if (inline) inlineScripts.push(inline);
   }
 
