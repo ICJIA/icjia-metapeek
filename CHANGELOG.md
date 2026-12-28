@@ -52,6 +52,12 @@ A full axe-core (WCAG 2.1 AA) accessibility audit was performed on 2026-03-26 us
 
 ---
 
+## [0.29.2] - 2026-12-28
+
+### Fixed
+
+- The Why page fits a 320-pixel window too. It has its own copy of the header that 0.29.1 corrected on the guide pages. The hidden title of its table now stays inside the box that scrolls the table (WCAG 1.4.10).
+
 ## [0.29.1] - 2026-12-28
 
 ### Fixed
