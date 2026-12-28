@@ -278,7 +278,7 @@ Ten short guides at [`/guides`](https://metapeek.icjia.app/guides), each explain
 **Shared Core (`shared/`):**
 
 - ✅ Isomorphic modules usable in browser, Node.js, and serverless
-- ✅ Meta tag parser rewritten with cheerio (replaces browser-only DOMParser)
+- ✅ Meta tag parser rewritten for browser and server (replaces browser-only DOMParser)
 - ✅ Pure function exports — no Vue/browser dependencies
 - ✅ Existing composables refactored to thin wrappers (zero breaking changes)
 
@@ -630,7 +630,7 @@ All ten denials were one IP hash walking `/api/graphql`, `/api/v1/env`, and `/ap
 
 ### Parsing & Data
 
-- **[cheerio](https://cheerio.js.org/)** — Isomorphic HTML parsing (shared by client + server)
+- **[htmlparser2](https://github.com/fb55/htmlparser2)** and **[css-select](https://github.com/fb55/css-select)** — HTML parsing, shared by client and server
 - **Linear-time extraction** — `<head>` / body-snippet extraction in `shared/html-extract.mjs`, shared by the proxy, the SPA renderer and the client exporters (the earlier regexes were quadratic on hostile input)
 
 ### Testing & Quality
@@ -730,7 +730,7 @@ icjia-metapeek/
 ├── shared/                  # Isomorphic core (browser + Node.js)
 │   ├── types.ts             # All TypeScript interfaces
 │   ├── constants.ts         # Limits, image specs, required tags
-│   ├── parser.ts            # Meta tag parser (cheerio-based)
+│   ├── parser.ts            # Meta tag parser (htmlparser2)
 │   ├── diagnostics.ts       # Diagnostic analysis (pure function)
 │   ├── score.ts             # Quality scoring (pure function)
 │   ├── ai-readiness.ts      # AI readiness checks (pure function)

@@ -1,6 +1,6 @@
 {
   "name": "@icjia/metapeek-cli",
-  "version": "3.2.0",
+  "version": "3.2.1",
   "type": "module",
   "description": "MetaPeek's meta tag, SEO and AI-readiness analysis as a command-line tool",
   "license": "MIT",

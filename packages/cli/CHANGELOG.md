@@ -8,6 +8,14 @@ and the CLI follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [3.2.1] - 2026-12-28
+
+### Security
+
+- **The bundled HTML parser no longer contains cheerio, `parse5` or `domutils` 3**, which have open advisories (denial of service). It uses `htmlparser2` 12 and `css-select` 7. The published attacks did not succeed against 3.2.0 either. The output is unchanged.
+
+---
+
 ## [3.2.0] - 2026-12-21
 
 ### Added

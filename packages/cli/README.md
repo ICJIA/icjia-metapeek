@@ -82,7 +82,7 @@ The package is the same code as this repository, bundled when it is published; i
 
 Use the scoped name. The unscoped `metapeek` on npm is an unrelated project by someone else (it reads image metadata) and installs a command of the same name, so `npx metapeek` runs that, not this.
 
-The HTML parser (cheerio and the packages it is built on) is bundled into the package rather than installed beside it; their licences are in `dist/THIRD-PARTY-LICENSES.txt`. The reason is in [How it works](#how-it-works).
+The HTML parser (htmlparser2, css-select and the packages they are built on) is bundled into the package rather than installed beside it; their licences are in `dist/THIRD-PARTY-LICENSES.txt`. The reason is in [How it works](#how-it-works).
 
 ### From this repository
 
@@ -308,7 +308,7 @@ cd packages/cli
 npm publish          # runs build.mjs first; asks for a one-time password
 ```
 
-`build.mjs` bundles cheerio's tree and nothing else from `node_modules`; any other package must be listed in `dependencies`, or the build fails. It also fails if the css-what it would bundle is older than 8.1.0. cheerio depends, through css-select 5, on css-what 6, which has open advisories; this repository replaces it with a pnpm override, and an override does not travel with a published package. Installed the ordinary way, the CLI got css-what 6 and `npm audit` reported it with "no fix available". Bundled, the package carries the patched code the tests ran.
+`build.mjs` bundles the HTML parser's tree and nothing else from `node_modules`; any other package must be listed in `dependencies`, or the build fails. It also fails if the css-what it would bundle is older than 8.1.0. the HTML parser depends, through css-select 5, on css-what 6, which has open advisories; this repository replaces it with a pnpm override, and an override does not travel with a published package. Installed the ordinary way, the CLI got css-what 6 and `npm audit` reported it with "no fix available". Bundled, the package carries the patched code the tests ran.
 
 ## License
 
