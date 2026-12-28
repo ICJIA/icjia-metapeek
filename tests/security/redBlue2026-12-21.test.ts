@@ -29,7 +29,8 @@ function timed<T>(fn: () => T): { result: T; ms: number } {
   return { result, ms: performance.now() - start };
 }
 
-describe("RB3-01 — deeply nested markup", () => {
+// Longer than the times allowed below, so that a slow machine is judged by them and not by the test runner's own 5 s.
+describe("RB3-01 — deeply nested markup", { timeout: 30_000 }, () => {
   it("parses 40,000 nested <div> in linear time (was 32 s)", () => {
     const html = "<html><head><title>Deep</title></head><body>" + "<div>".repeat(40_000) + "</body></html>";
     const { result, ms } = timed(() => parseMetaTags(html));
