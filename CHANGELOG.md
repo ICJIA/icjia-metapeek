@@ -52,6 +52,16 @@ A full axe-core (WCAG 2.1 AA) accessibility audit was performed on 2026-03-26 us
 
 ---
 
+## [0.29.1] - 2026-12-28
+
+### Fixed
+
+- The header of the guide pages fits a 320-pixel window (a small phone, or 400% zoom). It was 4 pixels wider, so that the page scrolled sideways (WCAG 1.4.10).
+
+### Tests
+
+- The timing tests of deeply nested markup failed on GitHub's slower machines since 0.28.0, so `verify` did too. They are allowed three times as long there, which is still far below what the fault took.
+
 ## [0.29.0] - 2026-12-21
 
 ### Added

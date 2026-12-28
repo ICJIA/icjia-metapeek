@@ -12,7 +12,7 @@ const navLink =
     <div class="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
       <NuxtLink
         to="/"
-        class="-m-1 flex items-center gap-3 rounded-lg p-1 focus:outline-none focus:ring-2 focus:ring-blue-500"
+        class="-m-1 flex items-center gap-1.5 rounded-lg p-1 sm:gap-3 focus:outline-none focus:ring-2 focus:ring-blue-500"
       >
         <img
           src="~/assets/images/icjia-logo.png"
@@ -21,9 +21,9 @@ const navLink =
           height="175"
           class="h-9 w-auto"
         >
-        <span class="text-xl font-extrabold tracking-tight">MetaPeek</span>
+        <span class="text-lg font-extrabold tracking-tight sm:text-xl">MetaPeek</span>
       </NuxtLink>
-      <nav aria-label="Main" class="flex items-center gap-1">
+      <nav aria-label="Main" class="flex items-center sm:gap-1">
         <NuxtLink to="/" :class="navLink">Analyzer</NuxtLink>
         <NuxtLink to="/guides" :class="navLink">Guides</NuxtLink>
         <ClientOnly>
