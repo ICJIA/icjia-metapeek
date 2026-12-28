@@ -1,35 +1,34 @@
 /**
  * @fileoverview Parses HTML and extracts meta tags, Open Graph, Twitter Card,
- * and structured data. Uses cheerio for isomorphic parsing (browser + Node).
+ * and structured data. Uses htmlparser2 and css-select, in the browser and in Node.
  *
  * @module shared/parser
  */
 
-import { load } from "cheerio";
-import { DomHandler, Parser } from "htmlparser2";
+import { compile } from "css-select";
+import { DomHandler, isTag, isText, type AnyNode, type Document, type Element } from "domhandler";
+import { Parser } from "htmlparser2";
 import type { MetaTags } from "./types";
 
 /**
- * Parse with cheerio's htmlparser2 backend, not the default parse5.
+ * Parse with htmlparser2, not a parser that builds the tree a browser would.
  *
  * parse5 implements the HTML spec's tree-construction rules in full,
  * including "reconstruct the active formatting elements": a 12 KB page of
  * `<p><b a0><b a1>…</p><p>x<p>x…` becomes a million-node, 1.2 GB DOM. On the
  * server that is an out-of-memory kill mid-request (no log row, a full
  * function timeout billed); in the browser it is a dead tab. htmlparser2 is
- * a forgiving streaming tokenizer that never synthesizes elements, so the
+ * a forgiving streaming tokenizer that never synthesizes such copies, so the
  * tree is always linear in the input. MetaPeek only reads attributes of
  * <meta>/<link>/<html> and the text of <title>/<h1>/<script>, for which the
- * two backends agree (see tests/security/hostileHtml.test.ts).
+ * two agree (see tests/security/hostileHtml.test.ts).
  */
 const PARSER_OPTIONS = {
-  xml: {
-    xmlMode: false,
-    decodeEntities: true,
-    lowerCaseTags: true,
-    lowerCaseAttributeNames: true,
-    recognizeSelfClosing: false,
-  },
+  xmlMode: false,
+  decodeEntities: true,
+  lowerCaseTags: true,
+  lowerCaseAttributeNames: true,
+  recognizeSelfClosing: false,
 } as const;
 
 /** Limits on what one page may put into the result (see capResult). */
@@ -39,9 +38,7 @@ const MAX_HREFLANG = 200;
 const MAX_HINTS = 100;
 const MAX_STRING_CHARS = 8192;
 const MAX_ARRAY_ITEMS = 500;
-/** Root-level nodes above which the document is given a single root. */
-const MAX_ROOT_NODES = 16;
-/** Element nesting below which elements are closed as they open (see BoundedDomHandler). */
+/** Element nesting below which elements are closed as they open (see boundDepth). */
 const MAX_TREE_DEPTH = 64;
 /** JSON-LD nesting kept in the result; anything deeper is dropped. */
 const MAX_RESULT_DEPTH = 12;
@@ -52,95 +49,71 @@ interface DomNode {
   type?: string;
   data?: string;
   children?: DomNode[];
-  parent?: DomNode | null;
-  prev?: DomNode | null;
-  next?: DomNode | null;
+}
+
+/** The parts of htmlparser2's Parser that boundDepth reaches into. */
+interface ParserInternals {
+  /** Open elements, the innermost first. */
+  stack: string[];
+  isVoidElement(name: string): boolean;
+  emitOpenTag(name: string): void;
+  popElement(implied: boolean): void;
 }
 
 /**
- * Gives the document a single root element when it has many.
+ * Bounds how deep the tree goes, while it is parsed.
  *
- * htmlparser2 never synthesizes `<html>`, so a page (or a `<head>` slice)
- * without one leaves every node directly under the document. css-select
- * de-duplicates the query context with an O(n²) pass over exactly those
- * nodes, on every query — 20,000 root-level `<br>` cost 15 seconds, on the
- * server and in the browser. One wrapper element makes the context a single
- * node. It is done on the tree, not by wrapping the string, so no markup in
- * the page can close it.
- */
-function ensureSingleRoot($: ReturnType<typeof load>): void {
-  const doc = $.root()[0] as unknown as DomNode;
-  const kids = doc.children ?? [];
-  if (kids.length <= MAX_ROOT_NODES) return;
-  const wrapper = $("<metapeek-root></metapeek-root>")[0] as unknown as DomNode;
-  wrapper.children = kids;
-  for (const kid of kids) kid.parent = wrapper;
-  wrapper.parent = doc;
-  wrapper.prev = null;
-  wrapper.next = null;
-  doc.children = [wrapper];
-}
-
-/**
- * A DOM builder that bounds how deep the tree goes, while it is parsed.
- *
- * Depth costs time twice. htmlparser2 keeps its stack of open elements with
+ * Depth costs time. htmlparser2 keeps its stack of open elements with
  * unshift/shift, so every tag costs time in proportion to the depth it opens
- * at; and every later query walks the tree with a stack that costs the same.
- * 32,000 nested `<a>` (96 KB) took 26 s to parse; 40,000 nested `<div>` made
- * each of the ~75 queries quadratic, 32 s in all.
+ * at: 32,000 nested `<a>` (96 KB) took 26 s to parse.
  *
  * When an element would open below MAX_TREE_DEPTH, the nearer half of its
- * open ancestors are closed first, in the parser's stack and in the tree, so
- * it opens half-way up instead. It keeps its own children and text, nothing
- * in the page is lost — a tag buried under unclosed markup is still found —
- * and neither stack grows past the limit. Closing half at a time keeps the
- * work per tag constant on average.
+ * open ancestors are closed first, so it opens half-way up instead. The
+ * parser closes them itself, as if their end tags were there, which keeps
+ * its stack, its record of <svg>/<math> and the tree in step. The element
+ * keeps its own children and text, nothing in the page is lost — a tag buried
+ * under unclosed markup is still found — and no stack grows past the limit.
+ * Closing half at a time keeps the work per tag constant on average.
+ *
+ * These are internals: tests/security fails if an htmlparser2 update moves them.
  */
-class BoundedDomHandler extends DomHandler {
-  private source: ParserInternals | null = null;
-
-  override onparserinit(parser: Parser): void {
-    this.source = parser as unknown as ParserInternals;
-    super.onparserinit(parser);
-  }
-
-  override onopentag(name: string, attribs: Record<string, string>): void {
-    const source = this.source;
-    if (source) {
-      // Nested <svg>/<math> grow a second stack the same way.
-      while (source.foreignContext.length > MAX_TREE_DEPTH) source.foreignContext.shift();
-      // The parser has already put `name` on top (index 0) of its stack; a
-      // void element (<meta>, <br>) is never put there.
-      if (source.stack.length > MAX_TREE_DEPTH && source.stack[0] === name) {
-        const closing = MAX_TREE_DEPTH >> 1;
-        source.stack.splice(1, closing);
-        for (let i = 0; i < closing; i++) super.onclosetag();
-      }
+function boundDepth(parser: Parser): Parser {
+  const inner = parser as unknown as ParserInternals;
+  const open = inner.emitOpenTag;
+  inner.emitOpenTag = function (this: ParserInternals, name: string) {
+    if (this.stack.length >= MAX_TREE_DEPTH && !this.isVoidElement(name)) {
+      for (let i = MAX_TREE_DEPTH >> 1; i > 0; i--) this.popElement(true);
     }
-    super.onopentag(name, attribs);
-  }
-}
-
-/** The two fields of htmlparser2's Parser this file reaches into. */
-interface ParserInternals {
-  stack: string[];
-  foreignContext: boolean[];
+    open.call(this, name);
+  };
+  return parser;
 }
 
 /** Parses HTML into a document no deeper than MAX_TREE_DEPTH. */
-function parseBounded(html: string) {
-  const handler = new BoundedDomHandler(undefined, PARSER_OPTIONS.xml);
-  new Parser(handler, PARSER_OPTIONS.xml).end(html);
+function parseBounded(html: string): Document {
+  const handler = new DomHandler(undefined, PARSER_OPTIONS);
+  boundDepth(new Parser(handler, PARSER_OPTIONS)).end(html);
   return handler.root;
 }
 
+/** Every element of a document, in the order of the page. */
+function elementsOf(root: Document): Element[] {
+  const out: Element[] = [];
+  const stack = [...root.children].reverse();
+  while (stack.length > 0) {
+    const node = stack.pop()!;
+    if (isTag(node)) out.push(node);
+    if ("children" in node) for (let i = node.children.length - 1; i >= 0; i--) stack.push(node.children[i]!);
+  }
+  return out;
+}
+
 /**
- * Text of a node, stopping at `max` characters. cheerio's `.text()` returns
- * the whole subtree, so 2,000 nested `<h1>` each returned everything below
+ * Text of a node, stopping at `max` characters. The text of the whole
+ * subtree would be too much: 2,000 nested `<h1>` each returned everything below
  * them: 110 KB in, 200 MB out. Iterative, so depth cannot overflow the stack.
  */
-function boundedText(node: DomNode, max: number): string {
+function boundedText(node: DomNode, max = Infinity): string {
   let out = "";
   const stack: DomNode[] = [node];
   while (stack.length > 0 && out.length < max) {
@@ -154,6 +127,17 @@ function boundedText(node: DomNode, max: number): string {
     }
   }
   return out.slice(0, max);
+}
+
+/**
+ * The code of a <script>: the text directly in it, and not that of elements
+ * below it. Inside <svg> a <script> is read as an ordinary element, so scripts
+ * can nest; with all the text below, 62 nested ones around 4 MB gave 250 MB.
+ */
+function scriptText(script: Element): string {
+  let out = "";
+  for (const child of script.children) if (isText(child)) out += child.data;
+  return out;
 }
 
 /**
@@ -198,28 +182,32 @@ function capResult<T>(value: T, depth = 0, budget = { left: MAX_RESULT_CHARS }):
  * @returns MetaTags object with title, description, og, twitter, etc.
  */
 export function parseMetaTags(html: string): MetaTags {
-  const $ = load(parseBounded(html), PARSER_OPTIONS);
-  ensureSingleRoot($);
+  const elements = elementsOf(parseBounded(html));
+  // The elements are listed once, and each selector is a yes or no for one of
+  // them: no query walks the tree, so none can be slow because of its shape.
+  const all = (selector: string): Element[] => elements.filter(compile<AnyNode, Element>(selector));
+  const first = (selector: string): Element | undefined => elements.find(compile<AnyNode, Element>(selector));
 
   // Helper to get meta content by selector
   const getMeta = (selector: string): string | undefined => {
-    const val = $(selector).first().attr("content");
+    const val = first(selector)?.attribs.content;
     return val || undefined;
   };
 
   // Helper to get all values for a meta tag (for article:tag which can have multiple)
   const getMetaAll = (selector: string): string[] => {
-    return $(selector)
-      .toArray()
-      .map((el) => $(el).attr("content"))
+    return all(selector)
+      .map((el) => el.attribs.content)
       .filter((v): v is string => !!v);
   };
 
+  const textOf = (el: Element | undefined): string => (el ? boundedText(el as unknown as DomNode) : "");
+
   // Extract title
-  const title = $("title").first().text() || undefined;
+  const title = textOf(first("title")) || undefined;
 
   // Extract html lang attribute
-  const htmlLang = $("html").attr("lang") || undefined;
+  const htmlLang = first("html")?.attribs.lang || undefined;
 
   // Extract basic meta tags
   const description = getMeta('meta[name="description"]');
@@ -237,11 +225,11 @@ export function parseMetaTags(html: string): MetaTags {
 
   // Extract canonical
   const canonical =
-    $('link[rel="canonical"]').first().attr("href") || undefined;
+    first('link[rel="canonical"]')?.attribs.href || undefined;
 
   // Extract favicon
   const favicon =
-    $('link[rel="icon"], link[rel="shortcut icon"]').first().attr("href") ||
+    first('link[rel="icon"], link[rel="shortcut icon"]')?.attribs.href ||
     undefined;
 
   // Extract Open Graph tags
@@ -309,7 +297,7 @@ export function parseMetaTags(html: string): MetaTags {
       'meta[name="apple-mobile-web-app-status-bar-style"]',
     ),
     touchIcon:
-      $('link[rel="apple-touch-icon"]').first().attr("href") || undefined,
+      first('link[rel="apple-touch-icon"]')?.attribs.href || undefined,
   };
 
   // Extract Microsoft tags
@@ -320,15 +308,17 @@ export function parseMetaTags(html: string): MetaTags {
 
   // Extract JSON-LD structured data
   const structuredData: Array<Record<string, unknown>> = [];
-  $('script[type="application/ld+json"]').each((_, script) => {
+  for (const script of all('script[type="application/ld+json"]')) {
     try {
       // JSON-LD is attacker-controlled: `null`, a number, a string or an
       // array of such are all valid JSON, and every consumer dereferences
       // these as objects (schema["@type"]). Keep plain objects only —
       // flattening a top-level array and dropping non-object @graph entries —
       // so one hostile <script> cannot crash the analysis.
-      const data: unknown = JSON.parse($(script).html() || "");
+      const data: unknown = JSON.parse(scriptText(script) || "");
       for (const item of Array.isArray(data) ? data : [data]) {
+        // The result keeps no more than this (see capResult).
+        if (structuredData.length >= MAX_ARRAY_ITEMS) break;
         if (!isPlainObject(item)) continue;
         if (Array.isArray(item["@graph"])) {
           item["@graph"] = item["@graph"].filter(isPlainObject);
@@ -338,67 +328,67 @@ export function parseMetaTags(html: string): MetaTags {
     } catch {
       // Invalid JSON - skip silently (expected for malformed pages)
     }
-  });
+  }
 
   // SEO Insights — additional data for advisory checks
   const charset =
-    $("meta[charset]").first().attr("charset") ||
+    first("meta[charset]")?.attribs.charset ||
     (() => {
-      const ct = $('meta[http-equiv="Content-Type"]').first().attr("content");
+      const ct = first('meta[http-equiv="Content-Type"]')?.attribs.content;
       return ct?.match(/charset=([^\s;]+)/i)?.[1];
     })() ||
     undefined;
 
   const hreflangLinks: Array<{ lang: string; href: string }> = [];
-  $('link[rel="alternate"][hreflang]').each((_, el) => {
-    const lang = $(el).attr("hreflang");
-    const href = $(el).attr("href");
+  for (const el of all('link[rel="alternate"][hreflang]')) {
+    const lang = el.attribs.hreflang;
+    const href = el.attribs.href;
     if (lang && href) hreflangLinks.push({ lang, href });
-    return hreflangLinks.length < MAX_HREFLANG;
-  });
+    if (hreflangLinks.length >= MAX_HREFLANG) break;
+  }
 
   const preconnectHints: string[] = [];
-  $('link[rel="preconnect"]').each((_, el) => {
-    const href = $(el).attr("href");
+  for (const el of all('link[rel="preconnect"]')) {
+    const href = el.attribs.href;
     if (href) preconnectHints.push(href);
-    return preconnectHints.length < MAX_HINTS;
-  });
+    if (preconnectHints.length >= MAX_HINTS) break;
+  }
 
   const dnsPrefetchHints: string[] = [];
-  $('link[rel="dns-prefetch"]').each((_, el) => {
-    const href = $(el).attr("href");
+  for (const el of all('link[rel="dns-prefetch"]')) {
+    const href = el.attribs.href;
     if (href) dnsPrefetchHints.push(href);
-    return dnsPrefetchHints.length < MAX_HINTS;
-  });
+    if (dnsPrefetchHints.length >= MAX_HINTS) break;
+  }
 
   const h1Tags: string[] = [];
-  $("h1").each((_, el) => {
+  for (const el of all("h1")) {
     const text = boundedText(el as unknown as DomNode, MAX_H1_CHARS).trim();
     if (text) h1Tags.push(text);
-    return h1Tags.length < MAX_H1;
-  });
+    if (h1Tags.length >= MAX_H1) break;
+  }
 
   const duplicates = {
-    title: $("title").length,
-    description: $('meta[name="description"]').length,
-    canonical: $('link[rel="canonical"]').length,
+    title: all("title").length,
+    description: all('meta[name="description"]').length,
+    canonical: all('link[rel="canonical"]').length,
   };
 
   // Technology & analytics detection from scripts, links, and meta tags
   const scriptSrcs: string[] = [];
   const inlineScripts: string[] = [];
-  $("script").each((_, el) => {
-    const src = $(el).attr("src");
+  for (const el of all("script")) {
+    const src = el.attribs.src;
     if (src) scriptSrcs.push(src);
-    const inline = $(el).html();
+    const inline = scriptText(el);
     if (inline) inlineScripts.push(inline);
-  });
+  }
 
   const linkHrefs: string[] = [];
-  $("link[href]").each((_, el) => {
-    const href = $(el).attr("href");
+  for (const el of all("link[href]")) {
+    const href = el.attribs.href;
     if (href) linkHrefs.push(href);
-  });
+  }
 
   const allSources = [...scriptSrcs, ...linkHrefs].join("\n");
   const allInline = inlineScripts.join("\n");
@@ -439,7 +429,7 @@ export function parseMetaTags(html: string): MetaTags {
     addTech("SvelteKit", "Framework", "Script pattern: svelte");
   if (allSources.includes("remix") && allSources.includes("__remix"))
     addTech("Remix", "Framework", "Script pattern: __remix");
-  if (allSources.includes("angular") || $("app-root").length > 0)
+  if (allSources.includes("angular") || first("app-root") !== undefined)
     addTech("Angular", "Framework", "Script/element pattern: angular");
 
   // CDN / hosting detection
@@ -459,9 +449,9 @@ export function parseMetaTags(html: string): MetaTags {
     addTech("Tailwind CSS", "CSS Framework", "Script/link pattern: tailwind");
   if (allSources.includes("jquery") || allInline.includes("jQuery"))
     addTech("jQuery", "Library", "Script pattern: jquery");
-  if (allSources.includes("react") || $('[data-reactroot]').length > 0 || $('[id="__next"]').length > 0)
+  if (allSources.includes("react") || first('[data-reactroot]') !== undefined || first('[id="__next"]') !== undefined)
     addTech("React", "Library", "Script/element pattern: react");
-  if (allSources.includes("vue") || $('[id="__nuxt"]').length > 0 || $('[id="app"][data-v-]').length > 0)
+  if (allSources.includes("vue") || first('[id="__nuxt"]') !== undefined || first('[id="app"][data-v-]') !== undefined)
     addTech("Vue.js", "Library", "Script/element pattern: vue");
 
   // Fonts
@@ -509,9 +499,8 @@ export function parseMetaTags(html: string): MetaTags {
   );
   // Self-hosted Plausible serves the same script from the site's own host:
   // <script data-domain="…" src="https://stats.example.org/js/script.js">.
-  const selfHostedPlausible = $("script[data-domain][src]")
-    .toArray()
-    .map((el) => $(el).attr("src") ?? "")
+  const selfHostedPlausible = all("script[data-domain][src]")
+    .map((el) => el.attribs.src ?? "")
     .find((src) => /\/js\/(script|plausible)(\.[a-z-]+)*\.js(\?|$)/.test(src));
   if (allSources.includes("plausible.io"))
     addAnalytics("Plausible Analytics", "Script: plausible.io");

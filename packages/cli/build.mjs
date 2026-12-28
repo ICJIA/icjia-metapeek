@@ -8,15 +8,13 @@
 //
 // Bundled in: src/, ../../shared, ../../server/utils, ../../app/utils,
 // ../../metapeek.config.ts, the renderer (../../netlify/functions) and the
-// HTML parser, cheerio, with the packages it is built on.
+// HTML parser: htmlparser2 and css-select, with the packages they are built on.
 // Left as imports: every package in "dependencies".
 //
-// Why cheerio is bundled: it depends, through css-select 5, on css-what 6,
-// which has open advisories and no release of cheerio that moves off it.
-// This repository pins css-what to a fixed version with a pnpm override, but
-// an override does not travel with a published package: `npm install` of the
-// CLI got css-what 6 and `npm audit` reported it with "no fix available".
-// Bundled, the package carries the exact, patched code the tests ran.
+// Why the parser is bundled: the package then carries the exact versions the
+// tests ran. parser.ts builds on htmlparser2's internals to bound how deep a
+// page can go, so another version, resolved at install time, could lose that
+// limit without a sign.
 
 import { build } from "esbuild";
 import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -55,12 +53,10 @@ const result = await build({
 
 // A dependency esbuild inlined by accident would ship unlisted, unaudited
 // code. Everything bundled must come from this repository or be one of the
-// packages named here: cheerio and what it is built on.
+// packages named here: the HTML parser and what it is built on.
 const BUNDLED = new Set([
-  "cheerio", "cheerio-select", "css-select", "css-what", "boolbase", "nth-check",
-  "dom-serializer", "domelementtype", "domhandler", "domutils", "entities",
-  "htmlparser2", "parse5", "parse5-htmlparser2-tree-adapter", "parse5-parser-stream",
-  "encoding-sniffer", "iconv-lite", "safer-buffer", "whatwg-encoding", "whatwg-mimetype",
+  "css-select", "css-what", "boolbase", "nth-check", "dom-serializer",
+  "domelementtype", "domhandler", "domutils", "entities", "htmlparser2",
 ]);
 /** Package directory and name of a file under node_modules. */
 function packageOf(file) {
@@ -84,17 +80,16 @@ if (unexpected.length > 0) {
   process.exit(1);
 }
 
-// The reason for bundling, checked: css-what must be a fixed version.
+// css-what and domutils must be versions without open advisories.
 // Their licences ask that the notice travel with the code.
 const notices = [];
 for (const [dir, name] of [...bundled].sort((a, b) => a[1].localeCompare(b[1]))) {
   const meta = JSON.parse(readFileSync(path.join(dir, "package.json"), "utf-8"));
-  if (name === "css-what") {
-    const [major, minor] = meta.version.split(".").map(Number);
-    if (major < 8 || (major === 8 && minor < 1)) {
-      console.error(`build: css-what ${meta.version} would be bundled; 8.1.0 or later is required (GHSA-2xp8-p559-r942).`);
-      process.exit(1);
-    }
+  const [major, minor] = meta.version.split(".").map(Number);
+  const least = { "css-what": [8, 1, "GHSA-2xp8-p559-r942"], domutils: [4, 1, "GHSA-42h4-gpjh-8xhf"] }[name];
+  if (least && (major < least[0] || (major === least[0] && minor < least[1]))) {
+    console.error(`build: ${name} ${meta.version} would be bundled; ${least[0]}.${least[1]}.0 or later is required (${least[2]}).`);
+    process.exit(1);
   }
   const licenceFile = readdirSync(dir).find((f) => /^licen[cs]e(\.|$)/i.test(f));
   const text = licenceFile ? readFileSync(path.join(dir, licenceFile), "utf-8").trim() : `Licence: ${meta.license}`;

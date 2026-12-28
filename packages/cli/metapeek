@@ -45,7 +45,7 @@ if (!fs.existsSync(path.join(here, "src", "main.ts"))) {
   import(pathToFileURL(path.join(here, "dist", "main.mjs")).href).then(run).catch(fail);
 } else {
   const repo = path.resolve(here, "..", "..");
-  if (!fs.existsSync(path.join(repo, "node_modules", "cheerio"))) {
+  if (!fs.existsSync(path.join(repo, "node_modules", "htmlparser2"))) {
     console.error("Error: metapeek's dependencies are not installed.");
     console.error(`  Run:  cd ${repo} && pnpm install`);
     process.exit(2);

@@ -52,6 +52,17 @@ A full axe-core (WCAG 2.1 AA) accessibility audit was performed on 2026-03-26 us
 
 ---
 
+## [0.30.0] - 2026-12-28
+
+### Security
+
+- **cheerio is gone, and with it seven open advisories, three of them high** (one in `parse5`, six in `domutils`; all denial of service). No cheerio release works with the fixed versions. `shared/parser.ts` was the only file that used it, and now uses `htmlparser2` 12 and `css-select` 7 directly. The published attacks were run against the old parser as well: none succeeded, because 0.28.0 already limited depth and width. They are now tests.
+- The page's elements are listed once, and each lookup tests that list. No lookup walks the tree, so none can be slow because of a page's shape.
+
+### Changed
+
+- The parser gives the same result as before: compared on 20 public home pages and 20,000 generated pages, without a difference. The code sent to the browser no longer carries cheerio.
+
 ## [0.29.2] - 2026-12-28
 
 ### Fixed
