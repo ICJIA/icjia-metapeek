@@ -308,7 +308,7 @@ cd packages/cli
 npm publish          # runs build.mjs first; asks for a one-time password
 ```
 
-`build.mjs` bundles the HTML parser's tree and nothing else from `node_modules`; any other package must be listed in `dependencies`, or the build fails. It also fails if the css-what it would bundle is older than 8.1.0. the HTML parser depends, through css-select 5, on css-what 6, which has open advisories; this repository replaces it with a pnpm override, and an override does not travel with a published package. Installed the ordinary way, the CLI got css-what 6 and `npm audit` reported it with "no fix available". Bundled, the package carries the patched code the tests ran.
+`build.mjs` bundles the HTML parser (htmlparser2, css-select and what they are built on) and nothing else from `node_modules`; any other package must be listed in `dependencies`, or the build fails. It also fails if the css-what it would bundle is older than 8.1.0, or the domutils older than 4.1.0: earlier versions have open advisories. The parser is bundled so that the package carries the exact versions the tests ran. `shared/parser.ts` builds on htmlparser2's internals to bound how deep a page can go, and another version, resolved at install time, could lose that limit without a sign.
 
 ## License
 
