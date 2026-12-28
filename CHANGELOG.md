@@ -60,7 +60,7 @@ A full axe-core (WCAG 2.1 AA) accessibility audit was performed on 2026-03-26 us
 
 ### Tests
 
-- The timing tests of deeply nested markup allow up to 8 seconds, but the test runner stopped them at 5, so `verify` failed on GitHub's slower machines since 0.28.0. Their limit in the runner is now longer than their own.
+- The timing tests of deeply nested markup failed on GitHub's slower machines since 0.28.0, so `verify` did too. They are allowed three times as long there, which is still far below what the fault took.
 
 ## [0.29.0] - 2026-12-21
 

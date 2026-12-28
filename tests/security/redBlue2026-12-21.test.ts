@@ -29,19 +29,22 @@ function timed<T>(fn: () => T): { result: T; ms: number } {
   return { result, ms: performance.now() - start };
 }
 
+// GitHub's shared machines are slower than a desk's. The fault these guard against took 36 s and more, so three times as long still shows it.
+const PATIENCE = process.env.CI ? 3 : 1;
+
 // Longer than the times allowed below, so that a slow machine is judged by them and not by the test runner's own 5 s.
-describe("RB3-01 — deeply nested markup", { timeout: 30_000 }, () => {
+describe("RB3-01 — deeply nested markup", { timeout: 90_000 }, () => {
   it("parses 40,000 nested <div> in linear time (was 32 s)", () => {
     const html = "<html><head><title>Deep</title></head><body>" + "<div>".repeat(40_000) + "</body></html>";
     const { result, ms } = timed(() => parseMetaTags(html));
-    expect(ms).toBeLessThan(3000);
+    expect(ms).toBeLessThan(3000 * PATIENCE);
     expect(result.title).toBe("Deep");
   });
 
   it("is as fast when the nesting is inside <head> (was 7.8 s at 20,000)", () => {
     const html = "<head><title>T</title>" + "<i>".repeat(20_000) + "</head>";
     const { result, ms } = timed(() => parseMetaTags(html));
-    expect(ms).toBeLessThan(3000);
+    expect(ms).toBeLessThan(3000 * PATIENCE);
     expect(result.title).toBe("T");
   });
 
@@ -51,7 +54,7 @@ describe("RB3-01 — deeply nested markup", { timeout: 30_000 }, () => {
     // test quick while staying far past where the quadratic cost showed.
     const html = "<html><head><title>Deep</title>" + "<a>".repeat(500_000) + "</head></html>";
     const { result, ms } = timed(() => parseMetaTags(html));
-    expect(ms).toBeLessThan(8000);
+    expect(ms).toBeLessThan(8000 * PATIENCE);
     expect(result.title).toBe("Deep");
   });
 
@@ -61,7 +64,7 @@ describe("RB3-01 — deeply nested markup", { timeout: 30_000 }, () => {
       "<li><p>".repeat(100_000),
       "<div>".repeat(100_000) + "</div>".repeat(100_000) + "<title>After</title>",
     ]) {
-      expect(timed(() => parseMetaTags(html)).ms).toBeLessThan(3000);
+      expect(timed(() => parseMetaTags(html)).ms).toBeLessThan(3000 * PATIENCE);
     }
   });
 
